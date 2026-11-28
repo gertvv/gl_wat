@@ -1,3 +1,4 @@
+import bigi
 import gl_wasm/wasm as w
 import gl_wat as t
 import gleam/list
@@ -30,11 +31,11 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
 fn map_export(export: t.Export(Int)) -> w.Export {
   case export {
     t.ExportTag(name:, tag_index:) -> todo
-    t.ExportGlobal(name:, global_index:) -> todo
-    t.ExportMemory(name:, memory_index:) -> todo
+    t.ExportGlobal(name:, global_index:) -> w.ExportGlobal(name:, global_index:)
+    t.ExportMemory(name:, memory_index:) -> w.ExportMemory(name:, memory_index:)
     t.ExportTable(name:, table_index:) -> todo
     t.ExportFunction(name:, function_index:) ->
-      w.ExportFunction(name, function_index)
+      w.ExportFunction(name:, function_index:)
   }
 }
 
@@ -59,74 +60,83 @@ fn compile_function(
 
 fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
   case instr {
-    t.Unreachable -> todo
-    t.Nop -> todo
-    t.Block(label:, block_type:) -> todo
-    t.Loop(label:, block_type:) -> todo
-    t.If(label:, block_type:) -> todo
-    t.Else(label:) -> todo
-    t.End(label:) -> w.End
-    t.Branch(label_index:) -> todo
-    t.BranchIf(label_index:) -> todo
+    t.Unreachable -> w.Unreachable
+    t.Nop -> w.Nop
+    t.Block(label: _, block_type: bt) -> w.Block(map_block_type(bt))
+    t.Loop(label: _, block_type: bt) -> w.Loop(map_block_type(bt))
+    t.If(label: _, block_type: bt) -> w.If(map_block_type(bt))
+    t.Else(label: _) -> w.Else
+    t.End(label: _) -> w.End
+    t.Branch(label_index:) -> w.Branch(label_index:)
+    t.BranchIf(label_index:) -> w.BranchIf(label_index:)
     t.BranchTable(label_indices:, default_label_index:) -> todo
-    t.Return -> todo
-    t.Call(function_index:) -> todo
+    t.Return -> w.Return
+    t.Call(function_index:) -> w.Call(function_index:)
     t.CallIndirect(table_index:, type_:, params:, results:) -> todo
-    t.ReturnCall(function_index:) -> todo
+    t.ReturnCall(function_index:) -> w.ReturnCall(function_index:)
     t.ReturnCallIndirect(table_index:, type_:, params:, results:) -> todo
-    t.CallRef(type_index:) -> todo
-    t.ReturnCallRef(type_index:) -> todo
-    t.BranchOnNull(label_index:) -> todo
-    t.BranchOnNonNull(label_index:) -> todo
+    t.CallRef(type_index:) -> w.CallRef(type_index:)
+    t.ReturnCallRef(type_index:) -> w.ReturnCallRef(type_index:)
+    t.BranchOnNull(label_index:) -> w.BranchOnNull(label_index:)
+    t.BranchOnNonNull(label_index:) -> w.BranchOnNonNull(label_index:)
     t.BranchOnCast(label_index:, from_ref_type:, to_ref_type:) -> todo
     t.BranchOnCastFail(label_index:, from_ref_type:, to_ref_type:) -> todo
-    t.RefNull(heap_type:) -> todo
-    t.RefFunc(function_index:) -> todo
-    t.RefIsNull -> todo
-    t.RefAsNonNull -> todo
-    t.RefEq -> todo
-    t.RefTest(ref_type:) -> todo
-    t.RefCast(ref_type:) -> todo
+    t.RefNull(heap_type: ht) -> w.RefNull(map_heap_type(ht))
+    t.RefFunc(function_index:) -> w.RefFunc(function_index:)
+    t.RefIsNull -> w.RefIsNull
+    t.RefAsNonNull -> w.RefAsNonNull
+    t.RefEq -> w.RefEq
+    t.RefTest(ref_type: rt) -> w.RefTest(map_ref_type(rt))
+    t.RefCast(ref_type: rt) -> w.RefCast(map_ref_type(rt))
     t.RefI31 -> todo
     t.I31GetS -> todo
     t.I31GetU -> todo
-    t.StructNew(type_index:) -> todo
-    t.StructNewDefault(type_index:) -> todo
-    t.StructGet(type_index:, field_index:) -> todo
-    t.StructGetS(type_index:, field_index:) -> todo
-    t.StructGetU(type_index:, field_index:) -> todo
-    t.StructSet(type_index:, field_index:) -> todo
-    t.ArrayNew(type_index:) -> todo
-    t.ArrayNewDefault(type_index:) -> todo
-    t.ArrayNewFixed(type_index:, size:) -> todo
-    t.ArrayNewData(type_index:, data_index:) -> todo
+    t.StructNew(type_index:) -> w.StructNew(type_index:)
+    t.StructNewDefault(type_index:) -> w.StructNewDefault(type_index:)
+    t.StructGet(type_index:, field_index:) ->
+      w.StructGet(type_index:, field_index:)
+    t.StructGetS(type_index:, field_index:) ->
+      w.StructGetS(type_index:, field_index:)
+    t.StructGetU(type_index:, field_index:) ->
+      w.StructGetU(type_index:, field_index:)
+    t.StructSet(type_index:, field_index:) ->
+      w.StructSet(type_index:, field_index:)
+    t.ArrayNew(type_index:) -> w.ArrayNew(type_index:)
+    t.ArrayNewDefault(type_index:) -> w.ArrayNewDefault(type_index:)
+    t.ArrayNewFixed(type_index:, size:) -> w.ArrayNewFixed(type_index:, size:)
+    t.ArrayNewData(type_index:, data_index:) ->
+      w.ArrayNewData(type_index:, data_index:)
     t.ArrayNewElem(type_index:, element_index:) -> todo
-    t.ArrayGet(type_index:) -> todo
-    t.ArrayGetS(type_index:) -> todo
-    t.ArrayGetU(type_index:) -> todo
-    t.ArraySet(type_index:) -> todo
-    t.ArrayLen -> todo
-    t.ArrayFill(type_index:) -> todo
-    t.ArrayCopy(type_index:, source_type_index:) -> todo
-    t.ArrayInitData(type_index:, data_index:) -> todo
+    t.ArrayGet(type_index:) -> w.ArrayGet(type_index:)
+    t.ArrayGetS(type_index:) -> w.ArrayGetS(type_index:)
+    t.ArrayGetU(type_index:) -> w.ArrayGetU(type_index:)
+    t.ArraySet(type_index:) -> w.ArraySet(type_index:)
+    t.ArrayLen -> w.ArrayLen
+    t.ArrayFill(type_index:) -> w.ArrayFill(type_index:)
+    t.ArrayCopy(type_index:, source_type_index:) ->
+      w.ArrayCopy(type_index:, source_type_index:)
+    t.ArrayInitData(type_index:, data_index:) ->
+      w.ArrayInitData(type_index:, data_index:)
     t.ArrayInitElem(type_index:, element_index:) -> todo
     t.AnyConvertExtern -> todo
     t.ExternConvertAny -> todo
-    t.Drop -> todo
-    t.Select(value_types) -> todo
+    t.Drop -> w.Drop
+    t.Select(value_types) -> w.Select(list.map(value_types, map_value_type))
     t.LocalGet(local_index:) -> w.LocalGet(local_index)
-    t.LocalSet(local_index:) -> todo
-    t.LocalTee(local_index:) -> todo
-    t.GlobalGet(global_index:) -> todo
-    t.GlobalSet(global_index:) -> todo
-    t.TableGet(table_index:) -> todo
-    t.TableSet(table_index:) -> todo
-    t.TableSize(table_index:) -> todo
-    t.TableGrow(table_index:) -> todo
-    t.TableFill(table_index:) -> todo
-    t.TableCopy(table_index:, source_table_index:) -> todo
-    t.TableInit(table_index:, element_index:) -> todo
-    t.ElemDrop(element_index:) -> todo
+    t.LocalSet(local_index:) -> w.LocalSet(local_index:)
+    t.LocalTee(local_index:) -> w.LocalTee(local_index:)
+    t.GlobalGet(global_index:) -> w.GlobalGet(global_index:)
+    t.GlobalSet(global_index:) -> w.GlobalSet(global_index:)
+    t.TableGet(table_index:) -> w.TableGet(table_index:)
+    t.TableSet(table_index:) -> w.TableSet(table_index:)
+    t.TableSize(table_index:) -> w.TableSize(table_index:)
+    t.TableGrow(table_index:) -> w.TableGrow(table_index:)
+    t.TableFill(table_index:) -> w.TableFill(table_index:)
+    t.TableCopy(table_index:, source_table_index:) ->
+      w.TableCopy(table_index:, source_table_index:)
+    t.TableInit(table_index:, element_index:) ->
+      w.TableInit(table_index:, element_index:)
+    t.ElemDrop(element_index:) -> w.ElemDrop(element_index:)
     t.I32Load(memory_index:, offset:, align:) -> todo
     t.I64Load(memory_index:, offset:, align:) -> todo
     t.F32Load(memory_index:, offset:, align:) -> todo
@@ -155,114 +165,137 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.MemoryFill(memory_index:) -> todo
     t.MemoryCopy(memory_index:) -> todo
     t.MemoryInit(memory_index:, data_index:) -> todo
-    t.DataDrop(data_index:) -> todo
-    t.I32Const(value:) -> todo
-    t.I64Const(value:) -> todo
-    t.F32Const(value:) -> todo
-    t.F64Const(value:) -> todo
-    t.I32EqZ -> todo
-    t.I32Eq -> todo
-    t.I32NE -> todo
-    t.I32LtS -> todo
-    t.I32LtU -> todo
-    t.I32GtS -> todo
-    t.I32GtU -> todo
-    t.I32LeS -> todo
-    t.I32LeU -> todo
-    t.I32GeS -> todo
-    t.I32GeU -> todo
-    t.I64EqZ -> todo
-    t.I64Eq -> todo
-    t.I64NE -> todo
-    t.I64LtS -> todo
-    t.I64LtU -> todo
-    t.I64GtS -> todo
-    t.I64GtU -> todo
-    t.I64LeS -> todo
-    t.I64LeU -> todo
-    t.I64GeS -> todo
-    t.I64GeU -> todo
-    t.F32Eq -> todo
-    t.F32NE -> todo
-    t.F32Lt -> todo
-    t.F32Gt -> todo
-    t.F32Le -> todo
-    t.F32Ge -> todo
-    t.F64Eq -> todo
-    t.F64NE -> todo
-    t.F64Lt -> todo
-    t.F64Gt -> todo
-    t.F64Le -> todo
-    t.F64Ge -> todo
-    t.I32CntLZ -> todo
-    t.I32CntTZ -> todo
-    t.I32PopCnt -> todo
+    t.DataDrop(data_index:) -> w.DataDrop(data_index:)
+    t.I32Const(value:) -> {
+      // TODO: check bounds in parser
+      let assert Ok(value) = case value < 0 {
+        True -> w.int32_signed(value)
+        False -> w.int32_unsigned(value)
+      }
+      w.I32Const(value:)
+    }
+    t.I64Const(value:) -> {
+      // TODO: fix!
+      let assert Ok(value) = bigi.to_int(value)
+      let assert Ok(value) = case value < 0 {
+        True -> w.int64_signed(value)
+        False -> w.int64_unsigned(value)
+      }
+      w.I64Const(value:)
+    }
+    t.F32Const(value:) -> w.F32Const(value:)
+    t.F64Const(value:) -> w.F64Const(value:)
+    t.I32EqZ -> w.I32EqZ
+    t.I32Eq -> w.I32Eq
+    t.I32NE -> w.I32NE
+    t.I32LtS -> w.I32LtS
+    t.I32LtU -> w.I32LtU
+    t.I32GtS -> w.I32GtS
+    t.I32GtU -> w.I32GtU
+    t.I32LeS -> w.I32LeS
+    t.I32LeU -> w.I32LeU
+    t.I32GeS -> w.I32GeS
+    t.I32GeU -> w.I32GeU
+    t.I64EqZ -> w.I64EqZ
+    t.I64Eq -> w.I64Eq
+    t.I64NE -> w.I64NE
+    t.I64LtS -> w.I64LtS
+    t.I64LtU -> w.I64LtU
+    t.I64GtS -> w.I64GtS
+    t.I64GtU -> w.I64GtU
+    t.I64LeS -> w.I64LeS
+    t.I64LeU -> w.I64LeU
+    t.I64GeS -> w.I64GeS
+    t.I64GeU -> w.I64GeU
+    t.F32Eq -> w.F32Eq
+    t.F32NE -> w.F32NE
+    t.F32Lt -> w.F32Lt
+    t.F32Gt -> w.F32Gt
+    t.F32Le -> w.F32Le
+    t.F32Ge -> w.F32Ge
+    t.F64Eq -> w.F64Eq
+    t.F64NE -> w.F64NE
+    t.F64Lt -> w.F64Lt
+    t.F64Gt -> w.F64Gt
+    t.F64Le -> w.F64Le
+    t.F64Ge -> w.F64Ge
+    t.I32CntLZ -> w.I32CntLZ
+    t.I32CntTZ -> w.I32CntTZ
+    t.I32PopCnt -> w.I32PopCnt
     t.I32Extend8S -> todo
     t.I32Extend16S -> todo
     t.I32Add -> w.I32Add
-    t.I32Sub -> todo
-    t.I32Mul -> todo
-    t.I32DivS -> todo
-    t.I32DivU -> todo
-    t.I32RemS -> todo
-    t.I32RemU -> todo
-    t.I32And -> todo
-    t.I32Or -> todo
-    t.I32Xor -> todo
-    t.I32ShL -> todo
-    t.I32ShRS -> todo
-    t.I32ShRU -> todo
-    t.I32RotL -> todo
-    t.I32RotR -> todo
-    t.I64CntLZ -> todo
-    t.I64CntTZ -> todo
-    t.I64PopCnt -> todo
+    t.I32Sub -> w.I32Sub
+    t.I32Mul -> w.I32Mul
+    t.I32DivS -> w.I32DivS
+    t.I32DivU -> w.I32DivU
+    t.I32RemS -> w.I32RemS
+    t.I32RemU -> w.I32RemU
+    t.I32And -> w.I32And
+    t.I32Or -> w.I32Or
+    t.I32Xor -> w.I32Xor
+    t.I32ShL -> w.I32ShL
+    t.I32ShRS -> w.I32ShRS
+    t.I32ShRU -> w.I32ShRU
+    t.I32RotL -> w.I32RotL
+    t.I32RotR -> w.I32RotR
+    t.I64CntLZ -> w.I64CntLZ
+    t.I64CntTZ -> w.I64CntTZ
+    t.I64PopCnt -> w.I64PopCnt
     t.I64Extend8S -> todo
     t.I64Extend16S -> todo
     t.I64Extend32S -> todo
-    t.I64Add -> todo
-    t.I64Sub -> todo
-    t.I64Mul -> todo
-    t.I64DivS -> todo
-    t.I64DivU -> todo
-    t.I64RemS -> todo
-    t.I64RemU -> todo
-    t.I64And -> todo
-    t.I64Or -> todo
-    t.I64Xor -> todo
-    t.I64ShL -> todo
-    t.I64ShRS -> todo
-    t.I64ShRU -> todo
-    t.I64RotL -> todo
-    t.I64RotR -> todo
-    t.F32Abs -> todo
-    t.F32Neg -> todo
-    t.F32Ceil -> todo
-    t.F32Floor -> todo
-    t.F32Trunc -> todo
-    t.F32Nearest -> todo
-    t.F32Sqrt -> todo
-    t.F32Add -> todo
-    t.F32Sub -> todo
-    t.F32Mul -> todo
-    t.F32Div -> todo
-    t.F32Min -> todo
-    t.F32Max -> todo
-    t.F32CopySign -> todo
-    t.F64Abs -> todo
-    t.F64Neg -> todo
-    t.F64Ceil -> todo
-    t.F64Floor -> todo
-    t.F64Trunc -> todo
-    t.F64Nearest -> todo
-    t.F64Sqrt -> todo
-    t.F64Add -> todo
-    t.F64Sub -> todo
-    t.F64Mul -> todo
-    t.F64Div -> todo
-    t.F64Min -> todo
-    t.F64Max -> todo
-    t.F64CopySign -> todo
+    t.I64Add -> w.I64Add
+    t.I64Sub -> w.I64Sub
+    t.I64Mul -> w.I64Mul
+    t.I64DivS -> w.I64DivS
+    t.I64DivU -> w.I64DivU
+    t.I64RemS -> w.I64RemS
+    t.I64RemU -> w.I64RemU
+    t.I64And -> w.I64And
+    t.I64Or -> w.I64Or
+    t.I64Xor -> w.I64Xor
+    t.I64ShL -> w.I64ShL
+    t.I64ShRS -> w.I64ShRS
+    t.I64ShRU -> w.I64ShRU
+    t.I64RotL -> w.I64RotL
+    t.I64RotR -> w.I64RotR
+    t.F32Abs -> w.F32Abs
+    t.F32Neg -> w.F32Neg
+    t.F32Ceil -> w.F32Ceil
+    t.F32Floor -> w.F32Floor
+    t.F32Trunc -> w.F32Trunc
+    t.F32Nearest -> w.F32Nearest
+    t.F32Sqrt -> w.F32Sqrt
+    t.F32Add -> w.F32Add
+    t.F32Sub -> w.F32Sub
+    t.F32Mul -> w.F32Mul
+    t.F32Div -> w.F32Div
+    t.F32Min -> w.F32Min
+    t.F32Max -> w.F32Max
+    t.F32CopySign -> w.F32CopySign
+    t.F64Abs -> w.F64Abs
+    t.F64Neg -> w.F64Neg
+    t.F64Ceil -> w.F64Ceil
+    t.F64Floor -> w.F64Floor
+    t.F64Trunc -> w.F64Trunc
+    t.F64Nearest -> w.F64Nearest
+    t.F64Sqrt -> w.F64Sqrt
+    t.F64Add -> w.F64Add
+    t.F64Sub -> w.F64Sub
+    t.F64Mul -> w.F64Mul
+    t.F64Div -> w.F64Div
+    t.F64Min -> w.F64Min
+    t.F64Max -> w.F64Max
+    t.F64CopySign -> w.F64CopySign
+  }
+}
+
+fn map_block_type(bt: t.BlockType(Int)) -> w.BlockType {
+  case bt {
+    t.BlockTypeUse(type_:, params:, results:) -> todo
+    t.BlockResult(vt) -> w.BlockValue(map_value_type(vt))
+    t.BlockEmpty -> w.BlockEmpty
   }
 }
 
@@ -286,10 +319,40 @@ fn map_composite_type(
   id: Option(String),
 ) -> w.CompositeType {
   case def {
-    t.Struct(fields:) -> todo
-    t.Array(item_type:) -> todo
+    t.Struct(fields:) -> w.Struct(id, list.map(fields, map_field))
+    t.Array(item_type:) -> w.Array(id, map_field_type(None, item_type))
     t.Func(params:, results:) ->
       w.Func(id, list.map(params, map_param), list.map(results, map_value_type))
+  }
+}
+
+fn map_field(field: t.Field(Int)) -> w.FieldType {
+  map_field_type(field.id, field.field_type)
+}
+
+fn map_field_type(
+  id: Option(String),
+  field_type: t.FieldType(Int),
+) -> w.FieldType {
+  case field_type {
+    t.ValueField(mutability:, value_type:) ->
+      w.ValueType(id, map_mutability(mutability), map_value_type(value_type))
+    t.PackedField(mutability:, packed_type:) ->
+      w.PackedType(id, map_mutability(mutability), map_packed_type(packed_type))
+  }
+}
+
+fn map_packed_type(packed_type: t.PackedType) -> w.PackedType {
+  case packed_type {
+    t.I8 -> w.I8
+    t.I16 -> w.I16
+  }
+}
+
+fn map_mutability(mutability: t.Mutability) -> w.Mutability {
+  case mutability {
+    t.Mutable -> w.Mutable
+    t.Immutable -> w.Immutable
   }
 }
 
