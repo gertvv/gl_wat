@@ -137,34 +137,59 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.TableInit(table_index:, element_index:) ->
       w.TableInit(table_index:, element_index:)
     t.ElemDrop(element_index:) -> w.ElemDrop(element_index:)
-    t.I32Load(memory_index:, offset:, align:) -> todo
-    t.I64Load(memory_index:, offset:, align:) -> todo
-    t.F32Load(memory_index:, offset:, align:) -> todo
-    t.F64Load(memory_index:, offset:, align:) -> todo
-    t.I32Load8S(memory_index:, offset:, align:) -> todo
-    t.I32Load8U(memory_index:, offset:, align:) -> todo
-    t.I32Load16S(memory_index:, offset:, align:) -> todo
-    t.I32Load16U(memory_index:, offset:, align:) -> todo
-    t.I64Load8S(memory_index:, offset:, align:) -> todo
-    t.I64Load8U(memory_index:, offset:, align:) -> todo
-    t.I64Load16S(memory_index:, offset:, align:) -> todo
-    t.I64Load16U(memory_index:, offset:, align:) -> todo
-    t.I64Load32S(memory_index:, offset:, align:) -> todo
-    t.I64Load32U(memory_index:, offset:, align:) -> todo
-    t.I32Store(memory_index:, offset:, align:) -> todo
-    t.I64Store(memory_index:, offset:, align:) -> todo
-    t.F32Store(memory_index:, offset:, align:) -> todo
-    t.F64Store(memory_index:, offset:, align:) -> todo
-    t.I32Store8(memory_index:, offset:, align:) -> todo
-    t.I32Store16(memory_index:, offset:, align:) -> todo
-    t.I64Store8(memory_index:, offset:, align:) -> todo
-    t.I64Store16(memory_index:, offset:, align:) -> todo
-    t.I64Store32(memory_index:, offset:, align:) -> todo
-    t.MemorySize(memory_index:) -> todo
-    t.MemoryGrow(memory_index:) -> todo
-    t.MemoryFill(memory_index:) -> todo
-    t.MemoryCopy(memory_index:) -> todo
-    t.MemoryInit(memory_index:, data_index:) -> todo
+    t.I32Load(memory_index:, offset:, align:) ->
+      w.I32Load(memory_index:, offset:, align:)
+    t.I64Load(memory_index:, offset:, align:) ->
+      w.I64Load(memory_index:, offset:, align:)
+    t.F32Load(memory_index:, offset:, align:) ->
+      w.F32Load(memory_index:, offset:, align:)
+    t.F64Load(memory_index:, offset:, align:) ->
+      w.F64Load(memory_index:, offset:, align:)
+    t.I32Load8S(memory_index:, offset:, align:) ->
+      w.I32Load8S(memory_index:, offset:, align:)
+    t.I32Load8U(memory_index:, offset:, align:) ->
+      w.I32Load8U(memory_index:, offset:, align:)
+    t.I32Load16S(memory_index:, offset:, align:) ->
+      w.I32Load16S(memory_index:, offset:, align:)
+    t.I32Load16U(memory_index:, offset:, align:) ->
+      w.I32Load16U(memory_index:, offset:, align:)
+    t.I64Load8S(memory_index:, offset:, align:) ->
+      w.I64Load8S(memory_index:, offset:, align:)
+    t.I64Load8U(memory_index:, offset:, align:) ->
+      w.I64Load8U(memory_index:, offset:, align:)
+    t.I64Load16S(memory_index:, offset:, align:) ->
+      w.I64Load16S(memory_index:, offset:, align:)
+    t.I64Load16U(memory_index:, offset:, align:) ->
+      w.I64Load16U(memory_index:, offset:, align:)
+    t.I64Load32S(memory_index:, offset:, align:) ->
+      w.I64Load32S(memory_index:, offset:, align:)
+    t.I64Load32U(memory_index:, offset:, align:) ->
+      w.I64Load32U(memory_index:, offset:, align:)
+    t.I32Store(memory_index:, offset:, align:) ->
+      w.I32Store(memory_index:, offset:, align:)
+    t.I64Store(memory_index:, offset:, align:) ->
+      w.I64Store(memory_index:, offset:, align:)
+    t.F32Store(memory_index:, offset:, align:) ->
+      w.F32Store(memory_index:, offset:, align:)
+    t.F64Store(memory_index:, offset:, align:) ->
+      w.F64Store(memory_index:, offset:, align:)
+    t.I32Store8(memory_index:, offset:, align:) ->
+      w.I32Store8(memory_index:, offset:, align:)
+    t.I32Store16(memory_index:, offset:, align:) ->
+      w.I32Store16(memory_index:, offset:, align:)
+    t.I64Store8(memory_index:, offset:, align:) ->
+      w.I64Store8(memory_index:, offset:, align:)
+    t.I64Store16(memory_index:, offset:, align:) ->
+      w.I64Store16(memory_index:, offset:, align:)
+    t.I64Store32(memory_index:, offset:, align:) ->
+      w.I64Store32(memory_index:, offset:, align:)
+    t.MemorySize(memory_index:) -> w.MemorySize(memory_index:)
+    t.MemoryGrow(memory_index:) -> w.MemoryGrow(memory_index:)
+    t.MemoryFill(memory_index:) -> w.MemoryFill(memory_index:)
+    t.MemoryCopy(memory_index:, source_memory_index:) ->
+      w.MemoryCopy(memory_index:, source_memory_index:)
+    t.MemoryInit(memory_index:, data_index:) ->
+      w.MemoryInit(memory_index:, data_index:)
     t.DataDrop(data_index:) -> w.DataDrop(data_index:)
     t.I32Const(value:) -> {
       // TODO: check bounds in parser
@@ -379,18 +404,18 @@ fn map_ref_type(rt: t.RefType(Int)) -> w.RefType {
 
 fn map_heap_type(ht: t.HeapType(Int)) -> w.HeapType {
   case ht {
-    t.HeapAny -> w.AbstractAny
-    t.HeapEq -> w.AbstractEq
-    t.HeapI31 -> w.AbstractI31
-    t.HeapStruct -> w.AbstractStruct
-    t.HeapArray -> w.AbstractArray
-    t.HeapNone -> w.AbstractNone
-    t.HeapFunc -> w.AbstractFunc
-    t.HeapNoFunc -> w.AbstractNoFunc
+    t.HeapAny -> w.HeapAny
+    t.HeapEq -> w.HeapEq
+    t.HeapI31 -> w.HeapI31
+    t.HeapStruct -> w.HeapStruct
+    t.HeapArray -> w.HeapArray
+    t.HeapNone -> w.HeapNone
+    t.HeapFunc -> w.HeapFunc
+    t.HeapNoFunc -> w.HeapNoFunc
     t.HeapExn -> todo
     t.HeapNoExn -> todo
-    t.HeapExtern -> w.AbstractExtern
-    t.HeapNoExtern -> w.AbstractNoExtern
-    t.HeapIndex(i) -> w.ConcreteType(i)
+    t.HeapExtern -> w.HeapExtern
+    t.HeapNoExtern -> w.HeapNoExtern
+    t.HeapIndex(i) -> w.HeapType(i)
   }
 }

@@ -456,35 +456,35 @@ pub type Instruction(i) {
   ElemDrop(element_index: i)
   //
   // Memory instructions
-  I32Load(memory_index: i, offset: String, align: String)
-  I64Load(memory_index: i, offset: String, align: String)
-  F32Load(memory_index: i, offset: String, align: String)
-  F64Load(memory_index: i, offset: String, align: String)
-  I32Load8S(memory_index: i, offset: String, align: String)
-  I32Load8U(memory_index: i, offset: String, align: String)
-  I32Load16S(memory_index: i, offset: String, align: String)
-  I32Load16U(memory_index: i, offset: String, align: String)
-  I64Load8S(memory_index: i, offset: String, align: String)
-  I64Load8U(memory_index: i, offset: String, align: String)
-  I64Load16S(memory_index: i, offset: String, align: String)
-  I64Load16U(memory_index: i, offset: String, align: String)
-  I64Load32S(memory_index: i, offset: String, align: String)
-  I64Load32U(memory_index: i, offset: String, align: String)
+  I32Load(memory_index: i, offset: Int, align: Int)
+  I64Load(memory_index: i, offset: Int, align: Int)
+  F32Load(memory_index: i, offset: Int, align: Int)
+  F64Load(memory_index: i, offset: Int, align: Int)
+  I32Load8S(memory_index: i, offset: Int, align: Int)
+  I32Load8U(memory_index: i, offset: Int, align: Int)
+  I32Load16S(memory_index: i, offset: Int, align: Int)
+  I32Load16U(memory_index: i, offset: Int, align: Int)
+  I64Load8S(memory_index: i, offset: Int, align: Int)
+  I64Load8U(memory_index: i, offset: Int, align: Int)
+  I64Load16S(memory_index: i, offset: Int, align: Int)
+  I64Load16U(memory_index: i, offset: Int, align: Int)
+  I64Load32S(memory_index: i, offset: Int, align: Int)
+  I64Load32U(memory_index: i, offset: Int, align: Int)
   // TODO: vector load instructions
-  I32Store(memory_index: i, offset: String, align: String)
-  I64Store(memory_index: i, offset: String, align: String)
-  F32Store(memory_index: i, offset: String, align: String)
-  F64Store(memory_index: i, offset: String, align: String)
-  I32Store8(memory_index: i, offset: String, align: String)
-  I32Store16(memory_index: i, offset: String, align: String)
-  I64Store8(memory_index: i, offset: String, align: String)
-  I64Store16(memory_index: i, offset: String, align: String)
-  I64Store32(memory_index: i, offset: String, align: String)
+  I32Store(memory_index: i, offset: Int, align: Int)
+  I64Store(memory_index: i, offset: Int, align: Int)
+  F32Store(memory_index: i, offset: Int, align: Int)
+  F64Store(memory_index: i, offset: Int, align: Int)
+  I32Store8(memory_index: i, offset: Int, align: Int)
+  I32Store16(memory_index: i, offset: Int, align: Int)
+  I64Store8(memory_index: i, offset: Int, align: Int)
+  I64Store16(memory_index: i, offset: Int, align: Int)
+  I64Store32(memory_index: i, offset: Int, align: Int)
   // TODO: vector store instructions
   MemorySize(memory_index: i)
   MemoryGrow(memory_index: i)
   MemoryFill(memory_index: i)
-  MemoryCopy(memory_index: i)
+  MemoryCopy(memory_index: i, source_memory_index: i)
   MemoryInit(memory_index: i, data_index: i)
   DataDrop(data_index: i)
   //
@@ -2371,7 +2371,7 @@ fn type_use_parser() {
 }
 
 fn mem_instr_parser(
-  constr: fn(Index, String, String) -> Instruction(Index),
+  constr: fn(Index, Int, Int) -> Instruction(Index),
 ) -> nibble.Parser(List(Instruction(Index)), Token, a) {
   use idx <- nibble.do(nibble.optional(index_parser()))
   let idx = option.unwrap(idx, IndexInt(0))
@@ -2379,22 +2379,32 @@ fn mem_instr_parser(
     nibble.optional({
       use t <- nibble.do(nibble.any())
       case t {
-        Keyword("offset=" <> offset) -> nibble.return(offset)
+        Keyword("offset=" <> offset) -> {
+          case int.parse(offset) {
+            Ok(offset) -> nibble.return(offset)
+            Error(_) -> nibble.fail("invalid offset=" <> offset)
+          }
+        }
         _ -> nibble.fail("expected offset=")
       }
     }),
   )
-  let offset = option.unwrap(offset, "0")
+  let offset = option.unwrap(offset, 0)
   use align <- nibble.do(
     nibble.optional({
       use t <- nibble.do(nibble.any())
       case t {
-        Keyword("align=" <> align) -> nibble.return(align)
+        Keyword("align=" <> align) -> {
+          case int.parse(align) {
+            Ok(align) -> nibble.return(align)
+            Error(_) -> nibble.fail("invalid align=" <> align)
+          }
+        }
         _ -> nibble.fail("expected align=")
       }
     }),
   )
-  let align = option.unwrap(align, "0")
+  let align = option.unwrap(align, 0)
   nibble.return([constr(idx, offset, align)])
 }
 
@@ -3168,8 +3178,14 @@ fn resolve_ids_instr(
       result.map(resolve_memory(memory_index, ctx), MemoryGrow)
     MemoryFill(memory_index:) ->
       result.map(resolve_memory(memory_index, ctx), MemoryFill)
-    MemoryCopy(memory_index:) ->
-      result.map(resolve_memory(memory_index, ctx), MemoryCopy)
+    MemoryCopy(memory_index:, source_memory_index:) -> {
+      use memory_index <- result.try(resolve_memory(memory_index, ctx))
+      use source_memory_index <- result.map(resolve_memory(
+        source_memory_index,
+        ctx,
+      ))
+      MemoryCopy(memory_index:, source_memory_index:)
+    }
     MemoryInit(memory_index:, data_index:) -> {
       use memory_index <- result.try(resolve_memory(memory_index, ctx))
       use data_index <- result.map(resolve_data(data_index, ctx))
