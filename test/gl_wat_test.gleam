@@ -4,7 +4,6 @@ import gleam/float
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
-import gleam/pair
 import gleam/result
 import gleam/string
 import gleeunit
@@ -237,6 +236,10 @@ pub fn parse_func_multiple_instr_test() {
 
   let assert Ok(w.Function(expr: [w.Unreachable, w.Unreachable], ..)) =
     parse_func("(func unreachable unreachable)")
+}
+
+pub fn parse_func_result_and_instr_test() {
+  let assert Ok(_) = parse_module("(func (result f32) (f32.const 0))")
 }
 
 pub fn parse_func_instr_immediate_arg_test() {
@@ -625,6 +628,10 @@ pub fn parse_module_table_inline_elem_test() {
   assert hi == bigi.from_int(2)
 }
 
+pub fn parse_module_table_inline_elem_legacy_test() {
+  let assert Ok(_) = parse_module("(table funcref (elem $f))")
+}
+
 pub fn parse_module_table_inline_import_export_test() {
   let assert Ok(w.Module(
     imports: [
@@ -946,7 +953,7 @@ fn parse_func(str) {
   let assert Ok(tokens) = lexer.run(str, w.lexer())
   let tokens = w.simplify(tokens)
   nibble.run(tokens, w.module_parser())
-  |> result.map(pair.first)
+  |> result.map(fn(p) { p.module })
   |> result.map(fn(mod) {
     let assert w.Module(
       id: None,
@@ -969,11 +976,12 @@ fn parse_func(str) {
 fn parse_module(str: String) {
   let assert Ok(tokens) = lexer.run(str, w.lexer())
   let tokens = w.simplify(tokens)
-  nibble.run(tokens, w.module_parser()) |> result.map(pair.first)
+  nibble.run(tokens, w.module_parser()) |> result.map(fn(p) { p.module })
 }
 
 fn parse_and_resolve_module(src: String) {
   let assert Ok(tokens) = lexer.run(src, w.lexer()) |> result.map(w.simplify)
-  let assert Ok(#(mod, ctx)) = nibble.run(tokens, w.module_parser())
+  let assert Ok(w.ParsedModule(mod, ctx)) =
+    nibble.run(tokens, w.module_parser())
   w.resolve_indices(mod, ctx)
 }

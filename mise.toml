@@ -1,4 +1,5 @@
 [tools]
+elixir = "latest"
 erlang = "latest"
 gleam = "1.19"
 rebar = "latest"

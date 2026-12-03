@@ -96,7 +96,12 @@ fn parse_float(str: String) -> Result(IEEEFloat, String) {
     "+0x" <> _ | "0x" <> _ | "-0x" <> _ ->
       parse_hexfloat(string.replace(str, "_", ""))
     str -> {
-      let f = ieee_float.parse(string.replace(str, "_", ""))
+      let str = string.replace(str, "_", "")
+      let str = case string.contains(str, ".") {
+        True -> str
+        False -> str <> ".0"
+      }
+      let f = ieee_float.parse(str)
       case ieee_float.is_nan(f) {
         True -> Error("Invalid float value: " <> str)
         False -> Ok(f)
@@ -237,7 +242,12 @@ fn string_lexer() {
 
 fn is_separator(lookahead: String) {
   // TODO: expand!
-  lookahead == "" || lookahead == " " || lookahead == "(" || lookahead == ")"
+  lookahead == ""
+  || lookahead == " "
+  || lookahead == "("
+  || lookahead == ")"
+  || lookahead == "\n"
+  || lookahead == "\r"
 }
 
 fn separated_token(
@@ -802,7 +812,7 @@ fn empty_id_context() {
   IdContext(e, e, e, e, e, e, e, e, e, [], dict.new(), dict.new())
 }
 
-type ParseContext {
+pub opaque type ParseContext {
   ParseContext(
     types: Int,
     tags: Int,
@@ -819,11 +829,19 @@ type ParseContext {
   )
 }
 
+pub fn empty_parse_context() -> ParseContext {
+  ParseContext(0, 0, 0, 0, 0, 0, 0, 0, False, False, empty_id_context(), [])
+}
+
+pub type ParsedModule {
+  ParsedModule(module: Module(Index), id_context: IdContext)
+}
+
 type ParseReturn {
   ParseReturn(impl: List(ImplicitFunc), decl: List(Decl))
 }
 
-type ExprReturn {
+pub type ExprReturn {
   ExprReturn(impl: List(ImplicitFunc), instr: List(Instruction(Index)))
 }
 
@@ -835,7 +853,7 @@ fn ret_many(decl: List(Decl)) {
   ParseReturn([], decl)
 }
 
-pub fn module_parser() {
+pub fn module_parser() -> nibble.Parser(ParsedModule, Token, b) {
   use mod <- nibble.do(nibble.optional(nibble.token(LKeyword("module"))))
   use #(id, #(ctx, decl)) <- nibble.do(case mod {
     Some(_) -> {
@@ -874,7 +892,7 @@ pub fn module_parser() {
         }
       },
     )
-  nibble.return(#(mod, ctx))
+  nibble.return(ParsedModule(mod, ctx))
 }
 
 fn create_implicit_func_types(ctx: ParseContext) -> #(IdContext, List(Decl)) {
@@ -891,8 +909,7 @@ fn create_implicit_func_types(ctx: ParseContext) -> #(IdContext, List(Decl)) {
 
 /// Returns all module declarations in reverse order
 fn module_declarations_parser() {
-  let ctx =
-    ParseContext(0, 0, 0, 0, 0, 0, 0, 0, False, False, empty_id_context(), [])
+  let ctx = empty_parse_context()
   use #(ctx, decl) <- nibble.loop(#(ctx, []))
   use res <- nibble.do(decl_parser(ctx) |> nibble.optional)
   case res {
@@ -1382,7 +1399,7 @@ fn table_parser(ctx: ParseContext) {
           use ref_type <- nibble.do(ref_type_parser())
           use _ <- nibble.do(nibble.token(LKeyword("elem")))
           use #(elem_ref_type, impl, elems) <- nibble.do(elem_list_parser(
-            False,
+            True,
             ctx,
           ))
           let n = list.length(elems) |> bigi.from_int
@@ -1668,7 +1685,7 @@ fn inline_import_parser(
   nibble.return(#(mod_name, imp_name))
 }
 
-fn string_parser() -> nibble.Parser(String, Token, b) {
+pub fn string_parser() -> nibble.Parser(String, Token, b) {
   use bytes <- nibble.do(string_bytes_parser())
   case bit_array.to_string(bytes) {
     Ok(str) -> nibble.return(str)
@@ -1938,7 +1955,7 @@ fn instr_parser(ctx: ParseContext) -> nibble.Parser(ExprReturn, Token, a) {
   basic_instr_parser(AnyInstr, ctx)
 }
 
-fn folded_instr_parser(
+pub fn folded_instr_parser(
   ctx: ParseContext,
 ) -> nibble.Parser(ExprReturn, Token, a) {
   basic_instr_parser(FoldedInstr, ctx)
@@ -2483,7 +2500,7 @@ fn int_parser() -> nibble.Parser(String, Token, a) {
 fn float_parser() -> nibble.Parser(IEEEFloat, Token, a) {
   use t <- nibble.do(nibble.any())
   case t {
-    Float(str) ->
+    Float(str) | Integer(str) ->
       case parse_float(str) {
         Ok(val) -> nibble.return(val)
         Error(err) -> nibble.fail(err)

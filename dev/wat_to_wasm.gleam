@@ -1,10 +1,21 @@
 import bigi
 import gl_wasm/wasm as w
 import gl_wat as t
+import gleam/bytes_tree
 import gleam/list
 import gleam/option.{type Option, None}
 import gleam/pair
 import gleam/result
+
+pub fn memory_output_stream() {
+  w.OutputStream(
+    stream: bytes_tree.new(),
+    write_bytes: fn(bytes_tree, bytes) {
+      Ok(bytes_tree.append(to: bytes_tree, suffix: bytes))
+    },
+    close: fn(s) { Ok(s) },
+  )
+}
 
 pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
   let mb = w.create_module_builder(mod.id)
@@ -30,10 +41,10 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
 
 fn map_export(export: t.Export(Int)) -> w.Export {
   case export {
-    t.ExportTag(name:, tag_index:) -> todo
+    t.ExportTag(name:, tag_index:) -> w.ExportTag(name:, tag_index:)
     t.ExportGlobal(name:, global_index:) -> w.ExportGlobal(name:, global_index:)
     t.ExportMemory(name:, memory_index:) -> w.ExportMemory(name:, memory_index:)
-    t.ExportTable(name:, table_index:) -> todo
+    t.ExportTable(name:, table_index:) -> w.ExportTable(name:, table_index:)
     t.ExportFunction(name:, function_index:) ->
       w.ExportFunction(name:, function_index:)
   }
@@ -88,9 +99,9 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.RefEq -> w.RefEq
     t.RefTest(ref_type: rt) -> w.RefTest(map_ref_type(rt))
     t.RefCast(ref_type: rt) -> w.RefCast(map_ref_type(rt))
-    t.RefI31 -> todo
-    t.I31GetS -> todo
-    t.I31GetU -> todo
+    t.RefI31 -> w.RefI31
+    t.I31GetS -> w.I31GetS
+    t.I31GetU -> w.I31GetU
     t.StructNew(type_index:) -> w.StructNew(type_index:)
     t.StructNewDefault(type_index:) -> w.StructNewDefault(type_index:)
     t.StructGet(type_index:, field_index:) ->
@@ -247,8 +258,8 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.I32CntLZ -> w.I32CntLZ
     t.I32CntTZ -> w.I32CntTZ
     t.I32PopCnt -> w.I32PopCnt
-    t.I32Extend8S -> todo
-    t.I32Extend16S -> todo
+    t.I32Extend8S -> w.I32Extend8S
+    t.I32Extend16S -> w.I32Extend16S
     t.I32Add -> w.I32Add
     t.I32Sub -> w.I32Sub
     t.I32Mul -> w.I32Mul
@@ -267,9 +278,9 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.I64CntLZ -> w.I64CntLZ
     t.I64CntTZ -> w.I64CntTZ
     t.I64PopCnt -> w.I64PopCnt
-    t.I64Extend8S -> todo
-    t.I64Extend16S -> todo
-    t.I64Extend32S -> todo
+    t.I64Extend8S -> w.I64Extend16S
+    t.I64Extend16S -> w.I64Extend16S
+    t.I64Extend32S -> w.I64Extend32S
     t.I64Add -> w.I64Add
     t.I64Sub -> w.I64Sub
     t.I64Mul -> w.I64Mul
