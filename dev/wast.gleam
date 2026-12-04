@@ -1,7 +1,9 @@
+import filepath
 import gl_wasm/wasm
 import gl_wat as w
 import gleam/bytes_tree
 import gleam/dict
+import gleam/erlang/process
 import gleam/int
 import gleam/io
 import gleam/list
@@ -19,44 +21,45 @@ pub type Invoke {
 }
 
 pub type TestCase {
-  AssertMalformed(module: String, reason: String)
-  AssertInvalid(module: w.ParsedModule, reason: String)
-  Module(module: w.ParsedModule)
-  AssertReturn(invoke: Invoke, expect: w.ExprReturn)
-  AssertTrap(invoke: Invoke, reason: String)
+  AssertMalformed(line: Int, module: String, reason: String)
+  AssertInvalid(line: Int, module: w.ParsedModule, reason: String)
+  Module(line: Int, module: w.ParsedModule)
+  AssertReturn(line: Int, invoke: Invoke, expect: w.ExprReturn)
+  AssertTrap(line: Int, invoke: Invoke, reason: String)
 }
 
 pub fn wast_parser() {
-  nibble.many(test_case_parser())
+  use test_cases <- nibble.do(nibble.many(test_case_parser()))
+  use _ <- nibble.do(nibble.eof())
+  nibble.return(test_cases)
 }
 
 fn test_case_parser() {
-  use tc <- nibble.do(
-    nibble.one_of([
-      module_parser(),
-      assert_return_parser(),
-      assert_trap_parser(),
-      assert_invalid_parser(),
-      assert_malformed_parser(),
-    ]),
-  )
-  nibble.return(tc)
+  nibble.one_of([
+    module_parser(),
+    assert_return_parser(),
+    assert_trap_parser(),
+    assert_invalid_parser(),
+    assert_malformed_parser(),
+  ])
 }
 
 fn assert_malformed_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_invalid")))
+  use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
   use module <- nibble.do(w.module_parser())
   use reason <- nibble.do(w.string_parser())
   use _ <- nibble.do(nibble.token(w.RParen))
-  nibble.return(AssertInvalid(module, reason))
+  nibble.return(AssertInvalid(line, module, reason))
 }
 
 fn assert_invalid_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_malformed")))
+  use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
   use module <- nibble.do(quoted_module_parser())
   use reason <- nibble.do(w.string_parser())
   use _ <- nibble.do(nibble.token(w.RParen))
-  nibble.return(AssertMalformed(module, reason))
+  nibble.return(AssertMalformed(line, module, reason))
 }
 
 fn quoted_module_parser() -> nibble.Parser(String, w.Token, a) {
@@ -69,25 +72,28 @@ fn quoted_module_parser() -> nibble.Parser(String, w.Token, a) {
 
 fn module_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("module")))
-  use mod <- nibble.do(w.module_parser() |> nibble.map(Module))
+  use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
+  use module <- nibble.do(w.module_parser())
   use _ <- nibble.do(nibble.token(w.RParen))
-  nibble.return(mod)
+  nibble.return(Module(line, module))
 }
 
 fn assert_trap_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_trap")))
+  use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
   use invoke <- nibble.do(invoke_parser())
   use reason <- nibble.do(w.string_parser())
   use _ <- nibble.do(nibble.token(w.RParen))
-  nibble.return(AssertTrap(invoke:, reason:))
+  nibble.return(AssertTrap(line, invoke:, reason:))
 }
 
 fn assert_return_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_return")))
+  use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
   use invoke <- nibble.do(invoke_parser())
   use expect <- nibble.do(w.folded_instr_parser(w.empty_parse_context()))
   use _ <- nibble.do(nibble.token(w.RParen))
-  nibble.return(AssertReturn(invoke:, expect:))
+  nibble.return(AssertReturn(line, invoke:, expect:))
 }
 
 fn invoke_parser() -> nibble.Parser(Invoke, w.Token, a) {
@@ -100,69 +106,80 @@ fn invoke_parser() -> nibble.Parser(Invoke, w.Token, a) {
   nibble.return(Invoke(name:, args:))
 }
 
+type TestResult {
+  Boom(line: Int, error: String)
+  Fail(line: Int, expect: String, actual: String)
+  Skip(line: Int, reason: String)
+  Pass(line: Int)
+}
+
 type TestContext {
   TestContext(
-    module: Option(BitArray),
+    module: Option(process.Pid),
     num_pass: Int,
     num_skip: Int,
     num_fail: Int,
     num_boom: Int,
+    results: List(TestResult),
   )
 }
 
+const testsuite_dir = "spec/test/core/"
+
+const branch_name = "wasm-3.0"
+
+const reports_dir = "reports/"
+
 pub fn main() {
-  let assert Ok(src) = simplifile.read("i32.wast")
-  let assert Ok(tokens) = lexer.run(src, w.lexer())
-  let tokens = w.simplify(tokens)
-  let assert Ok(test_cases) = nibble.run(tokens, wast_parser())
-  let res =
-    list.fold(test_cases, TestContext(None, 0, 0, 0, 0), fn(ctx, test_case) {
-      case test_case {
-        AssertMalformed(module:, reason:) -> {
-          case try_parse(module) {
-            Ok(_) -> fail(ctx)
-            Error(_) -> pass(ctx)
-          }
-        }
-        AssertInvalid(module:, reason: _) -> {
-          // TODO: ideally don't ignore the expected reason
-          case try_compile(module) {
-            Ok(_) -> fail(ctx)
-            Error(_) -> pass(ctx)
-          }
-        }
-        Module(module:) -> {
-          case try_compile(module) {
-            Ok(module) -> TestContext(..pass(ctx), module: Some(module))
-            Error(_) -> fail(ctx)
-          }
-        }
-        AssertReturn(invoke:, expect:) -> {
-          case
-            call_function_for_num(ctx.module, invoke),
-            expr_to_wasmex_num(expect)
-          {
-            Ok(actual), Ok(expect) -> {
-              case expect == actual {
-                True -> pass(ctx)
-                False -> fail(ctx)
-              }
-            }
-            Error(_e), _ | _, Error(_e) -> boom(ctx)
-          }
-        }
-        AssertTrap(invoke:, reason: _) -> {
-          case call_function(ctx.module, invoke) {
-            Ok(_) -> fail(ctx)
-            Error(e) ->
-              case string.contains(e, "(wasm trap:") {
-                True -> pass(ctx)
-                False -> boom(ctx)
-              }
-          }
-        }
+  let assert Ok(_) = simplifile.clear_directory(reports_dir)
+  let assert Ok(files) = simplifile.get_files(testsuite_dir)
+  let report =
+    files
+    |> list.filter(string.ends_with(_, ".wast"))
+    |> list.map(fn(name) {
+      name
+      |> string.remove_prefix(testsuite_dir)
+      |> string.remove_suffix(".wast")
+    })
+    |> list.map(fn(name) {
+      let res = run_wast_file(name)
+      case res {
+        Ok(_) -> Nil
+        Error(e) -> io.println(e)
+      }
+      #(name, res)
+    })
+    |> list.map(fn(outcome) {
+      let #(name, outcome) = outcome
+      case outcome {
+        Ok(_) -> "<li><a href='" <> name <> ".html'>" <> name <> "</a></li>"
+        Error(e) -> "<li>💥 " <> name <> ": " <> e <> "</li>"
       }
     })
+    |> string.join("\n")
+  let assert Ok(_) =
+    simplifile.write(
+      reports_dir <> "index.html",
+      "<html><ol>" <> report <> "</ol></html>",
+    )
+  Nil
+}
+
+fn run_wast_file(test_name) -> Result(Nil, String) {
+  io.println("")
+  io.println(string.repeat("=", 80))
+  io.println("")
+  io.println(test_name)
+  io.println("")
+  let assert Ok(src) = simplifile.read(testsuite_dir <> test_name <> ".wast")
+  use tokens <- result.try(
+    lexer.run(src, w.lexer()) |> result.map_error(string.inspect),
+  )
+  let tokens = w.simplify(tokens)
+  use test_cases <- result.try(
+    nibble.run(tokens, wast_parser()) |> result.map_error(string.inspect),
+  )
+  let res = run_tests(test_cases)
   io.println("")
   io.println(
     "Pass: "
@@ -174,7 +191,106 @@ pub fn main() {
     <> " Boom: "
     <> int.to_string(res.num_boom),
   )
-  Nil
+
+  let report =
+    list.reverse(res.results)
+    |> list.map(fn(res) {
+      "<tr><td><a href='https://www.github.com/WebAssembly/spec/blob/"
+      <> branch_name
+      <> "/test/core/"
+      <> test_name
+      <> ".wast#L"
+      <> int.to_string(res.line)
+      <> "'>"
+      <> int.to_string(res.line)
+      <> "</a></td>"
+      <> case res {
+        // TODO: HTML escape
+        Boom(line: _, error:) -> {
+          "<td colspan=2>💥 " <> error <> "</td></tr>"
+        }
+        Fail(line: _, expect:, actual:) -> {
+          "<td>👎" <> expect <> "</td><td>" <> actual <> "</td>"
+        }
+        Skip(line: _, reason:) -> {
+          "<td colspan=2>" <> reason <> "</td>"
+        }
+        Pass(line: _) -> {
+          "<td colspan=2>✅</td>"
+        }
+      }
+    })
+  // If we can't write the report, crash
+  let assert Ok(_) =
+    simplifile.create_directory_all(
+      "reports/" <> filepath.directory_name(test_name),
+    )
+  let assert Ok(_) =
+    simplifile.write(
+      "reports/" <> test_name <> ".html",
+      "<html><table>" <> string.join(report, "\n") <> "</table></html>",
+    )
+  Ok(Nil)
+}
+
+fn run_tests(test_cases) {
+  list.fold(test_cases, TestContext(None, 0, 0, 0, 0, []), fn(ctx, test_case) {
+    case test_case {
+      AssertMalformed(line:, module:, reason:) -> {
+        case try_parse(module) {
+          Ok(_) -> done(ctx, Fail(line, "malformed: " <> reason, "valid"))
+          Error(_) -> done(ctx, Pass(line))
+        }
+      }
+      AssertInvalid(line:, module:, reason:) -> {
+        // TODO: ideally don't ignore the expected reason
+        case try_compile(module) {
+          Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
+          Error(_) -> done(ctx, Pass(line))
+        }
+      }
+      Module(line:, module:) -> {
+        case try_compile(module) {
+          Ok(module) ->
+            TestContext(..done(ctx, Pass(line)), module: Some(module))
+          Error(msg) ->
+            TestContext(..done(ctx, Fail(line, "module", msg)), module: None)
+        }
+      }
+      AssertReturn(line:, invoke:, expect:) -> {
+        case
+          call_function_for_num(ctx.module, invoke),
+          expr_to_wasmex_num(expect)
+        {
+          Ok(actual), Ok(expect) -> {
+            case expect == actual {
+              True -> done(ctx, Pass(line))
+              False ->
+                done(
+                  ctx,
+                  Fail(line, string.inspect(expect), string.inspect(actual)),
+                )
+            }
+          }
+          Error(e), _ | _, Error(e) -> done(ctx, Boom(line, e))
+        }
+      }
+      AssertTrap(line:, invoke:, reason: _) -> {
+        case call_function(ctx.module, invoke) {
+          Ok(actual) ->
+            done(
+              ctx,
+              Fail(line, expect: "trap", actual: string.inspect(actual)),
+            )
+          Error(e) ->
+            case string.contains(e, "(wasm trap:") {
+              True -> done(ctx, Pass(line))
+              False -> done(ctx, Boom(line, e))
+            }
+        }
+      }
+    }
+  })
 }
 
 fn try_parse(src: String) -> Result(w.ParsedModule, String) {
@@ -186,10 +302,10 @@ fn try_parse(src: String) -> Result(w.ParsedModule, String) {
 }
 
 fn call_function_for_num(
-  module: Option(BitArray),
+  instance: Option(process.Pid),
   invoke: Invoke,
 ) -> Result(wasmex.Number, String) {
-  use return <- result.try(call_function(module, invoke))
+  use return <- result.try(call_function(instance, invoke))
   case return {
     [] -> Error("Not enough return values")
     [num] -> Ok(num)
@@ -197,13 +313,11 @@ fn call_function_for_num(
   }
 }
 
-fn call_function(module: Option(BitArray), invoke: Invoke) {
-  use module <- result.try(option.to_result(
+fn call_function(module: Option(process.Pid), invoke: Invoke) {
+  use instance <- result.try(option.to_result(
     module,
     "invoke without a current module",
   ))
-
-  use instance <- result.try(wasmex.start_link_simple(module, dict.new()))
 
   use args <- result.try(list.try_map(invoke.args, expr_to_wasmex_num))
 
@@ -218,24 +332,26 @@ fn expr_to_wasmex_num(arg: w.ExprReturn) -> Result(wasmex.Number, String) {
   }
 }
 
-fn pass(ctx: TestContext) {
-  io.print("✅")
-  TestContext(..ctx, num_pass: ctx.num_pass + 1)
-}
-
-fn fail(ctx: TestContext) {
-  io.print("👎")
-  TestContext(..ctx, num_fail: ctx.num_fail + 1)
-}
-
-fn skip(ctx: TestContext) {
-  io.print("-")
-  TestContext(..ctx, num_skip: ctx.num_skip + 1)
-}
-
-fn boom(ctx: TestContext) {
-  io.print("💥")
-  TestContext(..ctx, num_boom: ctx.num_boom + 1)
+fn done(ctx: TestContext, result: TestResult) -> TestContext {
+  let ctx = case result {
+    Boom(..) -> {
+      io.print("💥")
+      TestContext(..ctx, num_boom: ctx.num_boom + 1)
+    }
+    Fail(..) -> {
+      io.print("👎")
+      TestContext(..ctx, num_fail: ctx.num_fail + 1)
+    }
+    Skip(..) -> {
+      io.print("-")
+      TestContext(..ctx, num_skip: ctx.num_skip + 1)
+    }
+    Pass(..) -> {
+      io.print("✅")
+      TestContext(..ctx, num_pass: ctx.num_pass + 1)
+    }
+  }
+  TestContext(..ctx, results: [result, ..ctx.results])
 }
 
 fn try_compile(module: w.ParsedModule) {
@@ -247,4 +363,5 @@ fn try_compile(module: w.ParsedModule) {
     |> result.map_error(string.inspect)
   })
   |> result.map(bytes_tree.to_bit_array)
+  |> result.try(wasmex.start_link_simple(_, dict.new()))
 }

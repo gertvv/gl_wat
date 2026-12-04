@@ -80,7 +80,8 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.End(label: _) -> w.End
     t.Branch(label_index:) -> w.Branch(label_index:)
     t.BranchIf(label_index:) -> w.BranchIf(label_index:)
-    t.BranchTable(label_indices:, default_label_index:) -> todo
+    t.BranchTable(label_indices:, default_label_index:) ->
+      w.BranchTable(label_indices:, default_label_index:)
     t.Return -> w.Return
     t.Call(function_index:) -> w.Call(function_index:)
     t.CallIndirect(table_index:, type_:, params:, results:) -> todo
