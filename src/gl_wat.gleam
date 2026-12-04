@@ -2115,8 +2115,30 @@ fn basic_instr_parser(
       one_arg_parser_optional(index_parser(), IndexInt(0), MemoryGrow) |> m
     "memory.fill" ->
       one_arg_parser_optional(index_parser(), IndexInt(0), MemoryFill) |> m
-    "memory.copy" -> todo as "two optional index args"
-    "memory.init" -> todo as "memory index optional, data index required"
+    "memory.copy" ->
+      {
+        use idx0 <- nibble.do(index_parser() |> nibble.optional())
+        use idx1 <- nibble.do(index_parser() |> nibble.optional())
+        nibble.return([
+          MemoryCopy(
+            option.unwrap(idx0, IndexInt(0)),
+            option.unwrap(idx1, IndexInt(0)),
+          ),
+        ])
+      }
+      |> m
+    "memory.init" ->
+      {
+        use idx0 <- nibble.do(index_parser())
+        use idx1 <- nibble.do(index_parser() |> nibble.optional())
+        nibble.return([
+          case idx1 {
+            None -> MemoryInit(IndexInt(0), idx0)
+            Some(idx1) -> MemoryInit(idx0, idx1)
+          },
+        ])
+      }
+      |> m
     "data.drop" -> one_arg_parser(index_parser(), DataDrop) |> m
     // reference instructions
     "ref.null" -> one_arg_parser(heap_type_parser(), RefNull) |> m

@@ -1,3 +1,4 @@
+import exception
 import filepath
 import gl_wasm/wasm
 import gl_wat as w
@@ -235,62 +236,66 @@ fn run_wast_file(test_name) -> Result(Nil, String) {
 
 fn run_tests(test_cases) {
   list.fold(test_cases, TestContext(None, 0, 0, 0, 0, []), fn(ctx, test_case) {
-    case test_case {
-      AssertMalformed(line:, module:, reason:) -> {
-        case try_parse(module) {
-          Ok(_) -> done(ctx, Fail(line, "malformed: " <> reason, "valid"))
-          Error(_) -> done(ctx, Pass(line))
-        }
-      }
-      AssertInvalid(line:, module:, reason:) -> {
-        // TODO: ideally don't ignore the expected reason
-        case try_compile(module) {
-          Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
-          Error(_) -> done(ctx, Pass(line))
-        }
-      }
-      Module(line:, module:) -> {
-        case try_compile(module) {
-          Ok(module) ->
-            TestContext(..done(ctx, Pass(line)), module: Some(module))
-          Error(msg) ->
-            TestContext(..done(ctx, Fail(line, "module", msg)), module: None)
-        }
-      }
-      AssertReturn(line:, invoke:, expect:) -> {
-        case
-          call_function_for_num(ctx.module, invoke),
-          expr_to_wasmex_num(expect)
-        {
-          Ok(actual), Ok(expect) -> {
-            case expect == actual {
-              True -> done(ctx, Pass(line))
-              False ->
-                done(
-                  ctx,
-                  Fail(line, string.inspect(expect), string.inspect(actual)),
-                )
-            }
-          }
-          Error(e), _ | _, Error(e) -> done(ctx, Boom(line, e))
-        }
-      }
-      AssertTrap(line:, invoke:, reason: _) -> {
-        case call_function(ctx.module, invoke) {
-          Ok(actual) ->
-            done(
-              ctx,
-              Fail(line, expect: "trap", actual: string.inspect(actual)),
-            )
-          Error(e) ->
-            case string.contains(e, "(wasm trap:") {
-              True -> done(ctx, Pass(line))
-              False -> done(ctx, Boom(line, e))
-            }
-        }
-      }
+    case run_test_case(ctx, test_case) {
+      Ok(ctx) -> ctx
+      Error(ex) -> done(ctx, Boom(test_case.line, string.inspect(ex)))
     }
   })
+}
+
+fn run_test_case(ctx, test_case) {
+  use <- exception.rescue()
+  case test_case {
+    AssertMalformed(line:, module:, reason:) -> {
+      case try_parse(module) {
+        Ok(_) -> done(ctx, Fail(line, "malformed: " <> reason, "valid"))
+        Error(_) -> done(ctx, Pass(line))
+      }
+    }
+    AssertInvalid(line:, module:, reason:) -> {
+      // TODO: ideally don't ignore the expected reason
+      case try_compile(module) {
+        Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
+        Error(_) -> done(ctx, Pass(line))
+      }
+    }
+    Module(line:, module:) -> {
+      case try_compile(module) {
+        Ok(module) -> TestContext(..done(ctx, Pass(line)), module: Some(module))
+        Error(msg) ->
+          TestContext(..done(ctx, Fail(line, "module", msg)), module: None)
+      }
+    }
+    AssertReturn(line:, invoke:, expect:) -> {
+      case
+        call_function_for_num(ctx.module, invoke),
+        expr_to_wasmex_num(expect)
+      {
+        Ok(actual), Ok(expect) -> {
+          case expect == actual {
+            True -> done(ctx, Pass(line))
+            False ->
+              done(
+                ctx,
+                Fail(line, string.inspect(expect), string.inspect(actual)),
+              )
+          }
+        }
+        Error(e), _ | _, Error(e) -> done(ctx, Boom(line, e))
+      }
+    }
+    AssertTrap(line:, invoke:, reason: _) -> {
+      case call_function(ctx.module, invoke) {
+        Ok(actual) ->
+          done(ctx, Fail(line, expect: "trap", actual: string.inspect(actual)))
+        Error(e) ->
+          case string.contains(e, "(wasm trap:") {
+            True -> done(ctx, Pass(line))
+            False -> done(ctx, Boom(line, e))
+          }
+      }
+    }
+  }
 }
 
 fn try_parse(src: String) -> Result(w.ParsedModule, String) {
