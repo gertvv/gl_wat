@@ -395,6 +395,8 @@ pub type Instruction(i) {
   )
   CallRef(type_index: i)
   ReturnCallRef(type_index: i)
+  Throw(tag_index: i)
+  ThrowRef
   BranchOnNull(label_index: i)
   BranchOnNonNull(label_index: i)
   BranchOnCast(
@@ -2054,8 +2056,8 @@ fn basic_instr_parser(
     "return_call" -> one_arg_parser(index_parser(), ReturnCall) |> m
     "return_call_ref" -> one_arg_parser(index_parser(), ReturnCallRef) |> m
     "return_call_indirect" -> call_indirect_parser(ReturnCallIndirect) |> m
-    // "throw" -> todo
-    // "throw_ref" -> todo
+    "throw" -> one_arg_parser(index_parser(), Throw) |> m
+    "throw_ref" -> ThrowRef |> r
     // variable instructions
     "local.get" -> one_arg_parser(index_parser(), LocalGet) |> m
     "local.set" -> one_arg_parser(index_parser(), LocalSet) |> m
@@ -2516,7 +2518,7 @@ fn parse_int(str: String) -> Result(Int, Nil) {
   case string.replace(str, "_", "") {
     "-0x" <> hex -> int.base_parse("-" <> hex, 16)
     "+0x" <> hex | "0x" <> hex -> int.base_parse(hex, 16)
-    _ -> int.parse(str)
+    str -> int.parse(str)
   }
 }
 
@@ -2525,7 +2527,7 @@ pub fn int64_parser() -> nibble.Parser(BigInt, Token, a) {
   let res = case string.replace(str, "_", "") {
     "-0x" <> hex -> bigi.from_base16("-" <> hex)
     "+0x" <> hex | "0x" <> hex -> bigi.from_base16(hex)
-    _ -> bigi.from_string(str)
+    str -> bigi.from_string(str)
   }
   case res {
     Ok(i) -> nibble.return(i)
@@ -3063,6 +3065,8 @@ fn resolve_ids_instr(
     CallRef(type_index:) -> result.map(resolve_type(type_index, ctx), CallRef)
     ReturnCallRef(type_index:) ->
       result.map(resolve_type(type_index, ctx), ReturnCallRef)
+    Throw(tag_index:) -> result.map(resolve_tag(tag_index, ctx), Throw)
+    ThrowRef -> Ok(ThrowRef)
     BranchOnNull(label_index:) ->
       result.map(resolve_label(label_index, ctx), BranchOnNull)
     BranchOnNonNull(label_index:) ->

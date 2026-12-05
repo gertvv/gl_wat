@@ -50,6 +50,7 @@ pub type TestCase {
   Module(line: Int, module: w.ParsedModule)
   AssertReturn(line: Int, invoke: Invoke, expect: List(Literal))
   AssertTrap(line: Int, invoke: Invoke, reason: String)
+  Register(line: Int, name: String)
 }
 
 pub fn wast_parser() {
@@ -66,6 +67,7 @@ fn test_case_parser() {
     assert_trap_parser(),
     assert_invalid_parser(),
     assert_malformed_parser(),
+    register_parser(),
   ])
 }
 
@@ -103,6 +105,14 @@ fn assert_malformed_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use reason <- nibble.do(w.string_parser())
   use _ <- nibble.do(nibble.token(w.RParen))
   nibble.return(AssertMalformed(line, module, reason))
+}
+
+fn register_parser() -> nibble.Parser(TestCase, w.Token, a) {
+  use _ <- nibble.do(nibble.token(w.LKeyword("register")))
+  use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
+  use name <- nibble.do(w.string_parser())
+  use _ <- nibble.do(nibble.token(w.RParen))
+  nibble.return(Register(line, name))
 }
 
 fn quoted_module_parser() -> nibble.Parser(String, w.Token, a) {
@@ -367,6 +377,7 @@ fn run_test_case(ctx, test_case) {
           TestContext(..done(ctx, Fail(line, "module", msg)), module: None)
       }
     }
+    Register(line:, name:) -> todo
     AssertReturn(line:, invoke:, expect:) -> {
       case
         call_function(ctx.module, invoke),

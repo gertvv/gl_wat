@@ -135,15 +135,29 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
       w.BranchTable(label_indices:, default_label_index:)
     t.Return -> w.Return
     t.Call(function_index:) -> w.Call(function_index:)
-    t.CallIndirect(table_index:, type_:, params:, results:) -> todo
+    t.CallIndirect(table_index:, type_: type_index, ..) ->
+      w.CallIndirect(table_index:, type_index:)
     t.ReturnCall(function_index:) -> w.ReturnCall(function_index:)
-    t.ReturnCallIndirect(table_index:, type_:, params:, results:) -> todo
+    t.ReturnCallIndirect(table_index:, type_: type_index, ..) ->
+      w.ReturnCallIndirect(table_index:, type_index:)
     t.CallRef(type_index:) -> w.CallRef(type_index:)
     t.ReturnCallRef(type_index:) -> w.ReturnCallRef(type_index:)
+    t.Throw(tag_index:) -> w.Throw(tag_index:)
+    t.ThrowRef -> w.ThrowRef
     t.BranchOnNull(label_index:) -> w.BranchOnNull(label_index:)
     t.BranchOnNonNull(label_index:) -> w.BranchOnNonNull(label_index:)
-    t.BranchOnCast(label_index:, from_ref_type:, to_ref_type:) -> todo
-    t.BranchOnCastFail(label_index:, from_ref_type:, to_ref_type:) -> todo
+    t.BranchOnCast(label_index:, from_ref_type:, to_ref_type:) ->
+      w.BranchOnCast(
+        label_index:,
+        from_ref_type: map_ref_type(from_ref_type),
+        to_ref_type: map_ref_type(to_ref_type),
+      )
+    t.BranchOnCastFail(label_index:, from_ref_type:, to_ref_type:) ->
+      w.BranchOnCastFail(
+        label_index:,
+        from_ref_type: map_ref_type(from_ref_type),
+        to_ref_type: map_ref_type(to_ref_type),
+      )
     t.RefNull(heap_type: ht) -> w.RefNull(map_heap_type(ht))
     t.RefFunc(function_index:) -> w.RefFunc(function_index:)
     t.RefIsNull -> w.RefIsNull
@@ -169,7 +183,8 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.ArrayNewFixed(type_index:, size:) -> w.ArrayNewFixed(type_index:, size:)
     t.ArrayNewData(type_index:, data_index:) ->
       w.ArrayNewData(type_index:, data_index:)
-    t.ArrayNewElem(type_index:, element_index:) -> todo
+    t.ArrayNewElem(type_index:, element_index:) ->
+      w.ArrayNewElem(type_index:, element_index:)
     t.ArrayGet(type_index:) -> w.ArrayGet(type_index:)
     t.ArrayGetS(type_index:) -> w.ArrayGetS(type_index:)
     t.ArrayGetU(type_index:) -> w.ArrayGetU(type_index:)
@@ -180,9 +195,10 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
       w.ArrayCopy(type_index:, source_type_index:)
     t.ArrayInitData(type_index:, data_index:) ->
       w.ArrayInitData(type_index:, data_index:)
-    t.ArrayInitElem(type_index:, element_index:) -> todo
-    t.AnyConvertExtern -> todo
-    t.ExternConvertAny -> todo
+    t.ArrayInitElem(type_index:, element_index:) ->
+      w.ArrayInitElem(type_index:, element_index:)
+    t.AnyConvertExtern -> w.AnyConvertExtern
+    t.ExternConvertAny -> w.ExternConvertAny
     t.Drop -> w.Drop
     t.Select(value_types) -> w.Select(list.map(value_types, map_value_type))
     t.LocalGet(local_index:) -> w.LocalGet(local_index)
@@ -475,8 +491,8 @@ fn map_heap_type(ht: t.HeapType(Int)) -> w.HeapType {
     t.HeapNone -> w.HeapNone
     t.HeapFunc -> w.HeapFunc
     t.HeapNoFunc -> w.HeapNoFunc
-    t.HeapExn -> todo
-    t.HeapNoExn -> todo
+    t.HeapExn -> w.HeapExn
+    t.HeapNoExn -> w.HeapNoExn
     t.HeapExtern -> w.HeapExtern
     t.HeapNoExtern -> w.HeapNoExtern
     t.HeapIndex(i) -> w.HeapType(i)

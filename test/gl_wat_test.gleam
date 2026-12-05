@@ -246,7 +246,18 @@ pub fn parse_func_multiple_instr_test() {
 }
 
 pub fn parse_func_result_and_instr_test() {
-  let assert Ok(_) = parse_module("(func (result f32) (f32.const 0))")
+  let assert Ok(_) = parse_func("(func (result f32) (f32.const 0))")
+}
+
+pub fn parse_func_tricky_i32_const_test() {
+  let assert Ok(w.Function(expr: [w.I32Const(123_456_789), w.Drop], ..)) =
+    parse_func("(func (i32.const 0_123_456_789) drop)")
+}
+
+pub fn parse_func_tricky_i64_const_test() {
+  let assert Ok(w.Function(expr: [w.I64Const(num), w.Drop], ..)) =
+    parse_func("(func (i64.const 0_123_456_789) drop)")
+  assert num == bigi.from_int(123_456_789)
 }
 
 pub fn parse_func_instr_immediate_arg_test() {
