@@ -6,6 +6,7 @@ import gleam/list
 import gleam/option.{type Option, None}
 import gleam/pair
 import gleam/result
+import gleam/string
 
 pub fn memory_output_stream() {
   w.OutputStream(
@@ -64,7 +65,7 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
   let builders = list.zip(mod.functions, builders)
   use mb <- result.try(list.try_fold(builders, mb, compile_function))
   // TODO: add datas
-  // TODO: add elements
+  use mb <- result.try(list.try_fold(mod.elements, mb, add_element))
   // TODO: add start
   // add exports
   use mb <- result.try(
@@ -95,6 +96,50 @@ fn add_table(
       w.finalize_table(mb, tb)
     }
   }
+}
+
+fn add_element(
+  mb: w.ModuleBuilder,
+  elem: t.Element(Int),
+) -> Result(w.ModuleBuilder, String) {
+  let ref_type = map_ref_type(elem.ref_type)
+
+  {
+    use eb <- result.try(case elem {
+      t.PassiveElement(..) ->
+        w.create_passive_element_builder(mb, ref_type) |> Ok
+      t.ActiveElement(table_index:, offset:, ..) -> {
+        use ob <- result.try(
+          w.create_active_element_offset_builder_for_element_builder(
+            mb,
+            ref_type,
+            table_index,
+          ),
+        )
+        use ob <- result.try(
+          list.map(offset, map_instruction) |> list.try_fold(ob, add_instr),
+        )
+        use ob <- result.try(add_instr(ob, w.End))
+        w.finalize_active_element_offset_for_element_builder(ob)
+      }
+      t.DeclarativeElement(..) ->
+        w.create_declarative_element_builder(mb, ref_type) |> Ok
+    })
+
+    use eb <- result.try(
+      list.try_fold(elem.elems, eb, fn(eb, elem) {
+        use ib <- result.try(w.create_element_initializer_builder(eb))
+        use ib <- result.try(
+          list.map(elem, map_instruction) |> list.try_fold(ib, add_instr),
+        )
+        use ib <- result.try(add_instr(ib, w.End))
+        w.finalize_element_initializer(eb, ib)
+      }),
+    )
+
+    w.finalize_element(mb, eb)
+  }
+  |> result.map_error(fn(err) { err <> " " <> string.inspect(elem) })
 }
 
 fn add_instr(
