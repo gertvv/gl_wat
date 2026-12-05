@@ -608,7 +608,39 @@ pub type Instruction(i) {
   F64Min
   F64Max
   F64CopySign
-  // TODO: conversions / truncations / etc.
+  I32WrapI64
+  I32TruncF32S
+  I32TruncF32U
+  I32TruncF64S
+  I32TruncF64U
+  I32TruncSatF32S
+  I32TruncSatF32U
+  I32TruncSatF64S
+  I32TruncSatF64U
+  I64ExtendI32S
+  I64ExtendI32U
+  I64TruncF32S
+  I64TruncF32U
+  I64TruncF64S
+  I64TruncF64U
+  I64TruncSatF32S
+  I64TruncSatF32U
+  I64TruncSatF64S
+  I64TruncSatF64U
+  F32DemoteF64
+  F32ConvertI32S
+  F32ConvertI32U
+  F32ConvertI64S
+  F32ConvertI64U
+  F64PromoteF32
+  F64ConvertI32S
+  F64ConvertI32U
+  F64ConvertI64S
+  F64ConvertI64U
+  I32ReinterpretF32
+  I64ReinterpretF64
+  F32ReinterpretI32
+  F64ReinterpretI64
   //
   // Vector instructions
   // TODO: vector instructions
@@ -2300,7 +2332,39 @@ fn basic_instr_parser(
     "f64.min" -> r(F64Min)
     "f64.max" -> r(F64Max)
     "f64.copysign" -> r(F64CopySign)
-    // TODO: wrap/trunc/convert/etc.
+    "i32.wrap_i64" -> r(I32WrapI64)
+    "i32.trunc_f32_s" -> r(I32TruncF32S)
+    "i32.trunc_f32_u" -> r(I32TruncF32U)
+    "i32.trunc_f64_s" -> r(I32TruncF64S)
+    "i32.trunc_f64_u" -> r(I32TruncF64U)
+    "i32.trunc_sat_f32_s" -> r(I32TruncSatF32S)
+    "i32.trunc_sat_f32_u" -> r(I32TruncSatF32U)
+    "i32.trunc_sat_f64_s" -> r(I32TruncSatF64S)
+    "i32.trunc_sat_f64_u" -> r(I32TruncSatF64U)
+    "i64.extend_i32_s" -> r(I64ExtendI32S)
+    "i64.extend_i32_u" -> r(I64ExtendI32U)
+    "i64.trunc_f32_s" -> r(I64TruncF32S)
+    "i64.trunc_f32_u" -> r(I64TruncF32U)
+    "i64.trunc_f64_s" -> r(I64TruncF64S)
+    "i64.trunc_f64_u" -> r(I64TruncF64U)
+    "i64.trunc_sat_f32_s" -> r(I64TruncSatF32S)
+    "i64.trunc_sat_f32_u" -> r(I64TruncSatF32U)
+    "i64.trunc_sat_f64_s" -> r(I64TruncSatF64S)
+    "i64.trunc_sat_f64_u" -> r(I64TruncSatF64U)
+    "f32.demote_f64" -> r(F32DemoteF64)
+    "f32.convert_i32_s" -> r(F32ConvertI32S)
+    "f32.convert_i32_u" -> r(F32ConvertI32U)
+    "f32.convert_i64_s" -> r(F32ConvertI64S)
+    "f32.convert_i64_u" -> r(F32ConvertI64U)
+    "f64.promote_f32" -> r(F64PromoteF32)
+    "f64.convert_i32_s" -> r(F64ConvertI32S)
+    "f64.convert_i32_u" -> r(F64ConvertI32U)
+    "f64.convert_i64_s" -> r(F64ConvertI64S)
+    "f64.convert_i64_u" -> r(F64ConvertI64U)
+    "i32.reinterpret_f32" -> r(I32ReinterpretF32)
+    "i64.reinterpret_f64" -> r(I64ReinterpretF64)
+    "f32.reinterpret_i32" -> r(F32ReinterpretI32)
+    "f64.reinterpret_i64" -> r(F64ReinterpretI64)
     // TODO: vector instructions
     _ -> nibble.fail("Unrecognized instruction: " <> name)
   })
@@ -3364,6 +3428,39 @@ fn resolve_ids_instr(
     F64Min -> F64Min |> Ok
     F64Max -> F64Max |> Ok
     F64CopySign -> F64CopySign |> Ok
+    I32WrapI64 -> I32WrapI64 |> Ok
+    I32TruncF32S -> I32TruncF32S |> Ok
+    I32TruncF32U -> I32TruncF32U |> Ok
+    I32TruncF64S -> I32TruncF64S |> Ok
+    I32TruncF64U -> I32TruncF64U |> Ok
+    I32TruncSatF32S -> I32TruncSatF32S |> Ok
+    I32TruncSatF32U -> I32TruncSatF32U |> Ok
+    I32TruncSatF64S -> I32TruncSatF64S |> Ok
+    I32TruncSatF64U -> I32TruncSatF64U |> Ok
+    I64ExtendI32S -> I64ExtendI32S |> Ok
+    I64ExtendI32U -> I64ExtendI32U |> Ok
+    I64TruncF32S -> I64TruncF32S |> Ok
+    I64TruncF32U -> I64TruncF32U |> Ok
+    I64TruncF64S -> I64TruncF64S |> Ok
+    I64TruncF64U -> I64TruncF64U |> Ok
+    I64TruncSatF32S -> I64TruncSatF32S |> Ok
+    I64TruncSatF32U -> I64TruncSatF32U |> Ok
+    I64TruncSatF64S -> I64TruncSatF64S |> Ok
+    I64TruncSatF64U -> I64TruncSatF64U |> Ok
+    F32DemoteF64 -> F32DemoteF64 |> Ok
+    F32ConvertI32S -> F32ConvertI32S |> Ok
+    F32ConvertI32U -> F32ConvertI32U |> Ok
+    F32ConvertI64S -> F32ConvertI64S |> Ok
+    F32ConvertI64U -> F32ConvertI64U |> Ok
+    F64PromoteF32 -> F64PromoteF32 |> Ok
+    F64ConvertI32S -> F64ConvertI32S |> Ok
+    F64ConvertI32U -> F64ConvertI32U |> Ok
+    F64ConvertI64S -> F64ConvertI64S |> Ok
+    F64ConvertI64U -> F64ConvertI64U |> Ok
+    I32ReinterpretF32 -> I32ReinterpretF32 |> Ok
+    I64ReinterpretF64 -> I64ReinterpretF64 |> Ok
+    F32ReinterpretI32 -> F32ReinterpretI32 |> Ok
+    F64ReinterpretI64 -> F64ReinterpretI64 |> Ok
   }
 }
 

@@ -26,6 +26,7 @@ pub type Literal {
   LiteralF32(IEEEFloat)
   LiteralF64(IEEEFloat)
   LiteralRefExternNull
+  LiteralRefFuncNull
   LiteralRefExtern(Int)
 }
 
@@ -189,9 +190,15 @@ fn literal_parser() -> nibble.Parser(Literal, w.Token, a) {
     },
     {
       use _ <- nibble.do(nibble.token(w.LKeyword("ref.null")))
-      use _ <- nibble.do(nibble.token(w.Keyword("extern")))
+      use lit <- nibble.do(
+        nibble.one_of([
+          nibble.token(w.Keyword("extern"))
+            |> nibble.replace(LiteralRefExternNull),
+          nibble.token(w.Keyword("func")) |> nibble.replace(LiteralRefFuncNull),
+        ]),
+      )
       use _ <- nibble.do(nibble.token(w.RParen))
-      nibble.return(LiteralRefExternNull)
+      nibble.return(lit)
     },
     {
       use _ <- nibble.do(nibble.token(w.LKeyword("ref.extern")))

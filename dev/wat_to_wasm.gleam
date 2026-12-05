@@ -392,6 +392,39 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.F64Min -> w.F64Min
     t.F64Max -> w.F64Max
     t.F64CopySign -> w.F64CopySign
+    t.I32WrapI64 -> w.I32WrapI64
+    t.I32TruncF32S -> w.I32TruncF32S
+    t.I32TruncF32U -> w.I32TruncF32U
+    t.I32TruncF64S -> w.I32TruncF64S
+    t.I32TruncF64U -> w.I32TruncF64U
+    t.I32TruncSatF32S -> w.I32TruncSatF32S
+    t.I32TruncSatF32U -> w.I32TruncSatF32U
+    t.I32TruncSatF64S -> w.I32TruncSatF64S
+    t.I32TruncSatF64U -> w.I32TruncSatF64U
+    t.I64ExtendI32S -> w.I64ExtendI32S
+    t.I64ExtendI32U -> w.I64ExtendI32U
+    t.I64TruncF32S -> w.I64TruncF32S
+    t.I64TruncF32U -> w.I64TruncF32U
+    t.I64TruncF64S -> w.I64TruncF64S
+    t.I64TruncF64U -> w.I64TruncF64U
+    t.I64TruncSatF32S -> w.I64TruncSatF32S
+    t.I64TruncSatF32U -> w.I64TruncSatF32U
+    t.I64TruncSatF64S -> w.I64TruncSatF64S
+    t.I64TruncSatF64U -> w.I64TruncSatF64U
+    t.F32DemoteF64 -> w.F32DemoteF64
+    t.F32ConvertI32S -> w.F32ConvertI32S
+    t.F32ConvertI32U -> w.F32ConvertI32U
+    t.F32ConvertI64S -> w.F32ConvertI64S
+    t.F32ConvertI64U -> w.F32ConvertI64U
+    t.F64PromoteF32 -> w.F64PromoteF32
+    t.F64ConvertI32S -> w.F64ConvertI32S
+    t.F64ConvertI32U -> w.F64ConvertI32U
+    t.F64ConvertI64S -> w.F64ConvertI64S
+    t.F64ConvertI64U -> w.F64ConvertI64U
+    t.I32ReinterpretF32 -> w.I32ReinterpretF32
+    t.I64ReinterpretF64 -> w.I64ReinterpretF64
+    t.F32ReinterpretI32 -> w.F32ReinterpretI32
+    t.F64ReinterpretI64 -> w.F64ReinterpretI64
   }
 }
 
