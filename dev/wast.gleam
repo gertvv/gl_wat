@@ -6,6 +6,7 @@ import gl_wat as w
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict
+import gleam/dynamic
 import gleam/erlang/process
 import gleam/int
 import gleam/io
@@ -226,13 +227,38 @@ type TestResult {
 
 type TestContext {
   TestContext(
-    module: Option(process.Pid),
+    store: wasmex.StoreOrCaller,
+    imports: dict.Dict(String, dict.Dict(String, wasmex.ImportSpec)),
+    module: Option(wasmex.Module),
+    modules: dict.Dict(String, wasmex.ModuleSpec),
+    instance: Option(process.Pid),
     num_pass: Int,
     num_skip: Int,
     num_fail: Int,
     num_boom: Int,
     results: List(TestResult),
   )
+}
+
+fn new_test_context() {
+  let assert Ok(store) = wasmex.new_store()
+  let imports =
+    dict.from_list([
+      #(
+        "spectest",
+        dict.from_list([
+          #(
+            "print_i32",
+            wasmex.Func(
+              [wasmex.I32],
+              [],
+              wasmex.Func1(fn(_, _) { dynamic.nil() }),
+            ),
+          ),
+        ]),
+      ),
+    ])
+  TestContext(store, imports, None, dict.new(), None, 0, 0, 0, 0, [])
 }
 
 const testsuite_dir = "spec/test/core/"
@@ -347,7 +373,7 @@ fn run_wast_file(test_name) -> Result(Nil, String) {
 }
 
 fn run_tests(test_cases) {
-  list.fold(test_cases, TestContext(None, 0, 0, 0, 0, []), fn(ctx, test_case) {
+  list.fold(test_cases, new_test_context(), fn(ctx, test_case) {
     case run_test_case(ctx, test_case) {
       Ok(ctx) -> ctx
       Error(ex) -> done(ctx, Boom(test_case.line, string.inspect(ex)))
@@ -372,22 +398,60 @@ fn run_test_case(ctx, test_case) {
       done(ctx, Skip(line, reason: "invalid quoted module not supported"))
     AssertInvalid(line:, module: ParsedModule(module), reason:) -> {
       // TODO: ideally don't ignore the expected reason
-      case try_compile(module) {
+      case try_compile(ctx.store, module) {
         Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
         Error(_) -> done(ctx, Pass(line))
       }
     }
     Module(line:, module:) -> {
-      case try_compile(module) {
-        Ok(module) -> TestContext(..done(ctx, Pass(line)), module: Some(module))
+      case try_compile(ctx.store, module) {
+        Ok(module) -> {
+          case
+            wasmex.start_link_compiled(
+              ctx.store,
+              module,
+              ctx.imports,
+              ctx.modules,
+            )
+          {
+            Ok(instance) -> {
+              TestContext(
+                ..done(ctx, Pass(line)),
+                module: Some(module),
+                instance: Some(instance),
+              )
+            }
+            Error(msg) ->
+              TestContext(
+                ..done(ctx, Fail(line, "module", "wasmex: " <> msg)),
+                module: None,
+              )
+          }
+        }
         Error(msg) ->
           TestContext(..done(ctx, Fail(line, "module", msg)), module: None)
       }
     }
-    Register(line:, name:) -> todo
+    Register(line:, name:) -> {
+      case ctx.module {
+        Some(module) -> {
+          let ctx =
+            TestContext(
+              ..ctx,
+              modules: dict.insert(
+                ctx.modules,
+                name,
+                wasmex.Compiled(module, ctx.modules),
+              ),
+            )
+          done(ctx, Pass(line))
+        }
+        None -> done(ctx, Fail(line, "module", "no module present to register"))
+      }
+    }
     AssertReturn(line:, invoke:, expect:) -> {
       case
-        call_function(ctx.module, invoke),
+        call_function(ctx.instance, invoke),
         list.try_map(expect, literal_to_wasmex_num)
       {
         Ok(actual), Ok(expect) -> {
@@ -404,7 +468,7 @@ fn run_test_case(ctx, test_case) {
       }
     }
     AssertTrap(line:, invoke:, reason: _) -> {
-      case call_function(ctx.module, invoke) {
+      case call_function(ctx.instance, invoke) {
         Ok(actual) ->
           done(ctx, Fail(line, expect: "trap", actual: string.inspect(actual)))
         Error(e) ->
@@ -465,7 +529,7 @@ fn done(ctx: TestContext, result: TestResult) -> TestContext {
   TestContext(..ctx, results: [result, ..ctx.results])
 }
 
-fn try_compile(module: w.ParsedModule) {
+fn try_compile(store: wasmex.StoreOrCaller, module: w.ParsedModule) {
   let w.ParsedModule(module:, id_context:) = module
   w.resolve_indices(module, id_context)
   |> result.map_error(string.append("Resolve indices: ", _))
@@ -478,5 +542,5 @@ fn try_compile(module: w.ParsedModule) {
     |> result.map_error(string.inspect)
   })
   |> result.map(bytes_tree.to_bit_array)
-  |> result.try(wasmex.start_link_simple(_, dict.new()))
+  |> result.try(wasmex.compile(store, _))
 }

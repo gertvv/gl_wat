@@ -32,7 +32,15 @@ pub fn start_link_compiled(
   imports: Imports,
   links: Dict(String, ModuleSpec),
 ) -> Result(Pid, String) {
-  todo
+  start_link_ffi(
+    dict.from_list([
+      #(atom.create("store"), to_dynamic(store)),
+      #(atom.create("module"), to_dynamic(module)),
+      #(atom.create("imports"), wrap_imports(imports)),
+      #(atom.create("links"), wrap_links(links)),
+    ]),
+  )
+  |> result.map_error(string.inspect)
 }
 
 pub fn start_link_simple(
@@ -47,6 +55,9 @@ pub fn start_link_simple(
   )
   |> result.map_error(string.inspect)
 }
+
+@external(erlang, "Elixir.Wasmex.Module", "compile")
+pub fn compile(store: StoreOrCaller, bytes: BitArray) -> Result(Module, String)
 
 fn wrap_imports(imports: Imports) -> Dynamic {
   dict.to_list(imports)
@@ -71,8 +82,33 @@ fn wrap_imports(imports: Imports) -> Dynamic {
   |> dynamic.properties
 }
 
+fn wrap_links(links: Dict(String, ModuleSpec)) -> Dynamic {
+  dict.to_list(links)
+  |> list.map(fn(link) {
+    let #(name, link) = link
+    let link =
+      case link {
+        Bytes(bytes:) -> {
+          todo
+        }
+        Compiled(module:, links:) -> {
+          [
+            #(atom.to_dynamic(atom.create("module")), to_dynamic(module)),
+            #(atom.to_dynamic(atom.create("links")), wrap_links(links)),
+          ]
+        }
+      }
+      |> dynamic.properties
+    #(dynamic.string(name), link)
+  })
+  |> dynamic.properties
+}
+
 @external(erlang, "Elixir.Function", "identity")
 fn tuple4_to_dynamic(value: #(Dynamic, Dynamic, Dynamic, Dynamic)) -> Dynamic
+
+@external(erlang, "Elixir.Function", "identity")
+fn to_dynamic(val: t) -> Dynamic
 
 fn import_function_to_dynamic(function: ImportFunction) -> Dynamic {
   // TODO: must actually wrap the function to convert the context object
@@ -141,6 +177,9 @@ pub fn context_get_instance(context: CallContext) -> Result(Instance, Nil) {
   context_fetch(context, atom.create("instance"))
   |> result.map(dynamic_as_instance)
 }
+
+@external(erlang, "Elixir.Wasmex.Store", "new")
+pub fn new_store() -> Result(StoreOrCaller, String)
 
 @external(erlang, "Elixir.Map", "fetch")
 fn context_fetch(context: CallContext, key: Atom) -> Result(Dynamic, Nil)

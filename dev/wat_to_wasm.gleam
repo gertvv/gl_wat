@@ -26,7 +26,28 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
       w.add_sub_type_group(mb, group) |> result.map(pair.first)
     }),
   )
-  // TODO: register imports
+  use mb <- result.try(
+    list.try_fold(mod.imports, mb, fn(mb, import_) {
+      let source = w.ImportSource(import_.module_name, import_.import_name)
+      case import_ {
+        t.ImportTag(type_:, ..) -> w.import_tag(mb, type_, source)
+        t.ImportGlobal(mutability:, value_type:, ..) ->
+          w.import_global(
+            mb,
+            None,
+            map_mutability(mutability),
+            map_value_type(value_type),
+            source,
+          )
+        t.ImportMemory(address_type:, limits:, ..) ->
+          w.import_memory(mb, limits.min, limits.max, source)
+        t.ImportTable(address_type:, limits:, ref_type:, ..) ->
+          w.import_table(mb, map_limits(limits), map_ref_type(ref_type), source)
+        t.ImportFunction(type_:, ..) ->
+          w.import_function(mb, type_, None, source)
+      }
+    }),
+  )
   // TODO: add tags
   // TODO: add globals
   // add memories
