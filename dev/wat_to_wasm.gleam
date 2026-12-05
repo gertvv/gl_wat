@@ -26,17 +26,68 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
       w.add_sub_type_group(mb, group) |> result.map(pair.first)
     }),
   )
+  // TODO: register imports
+  // TODO: add tags
+  // TODO: add globals
+  // add memories
+  use mb <- result.try(
+    list.try_fold(mod.memories, mb, fn(mb, memory) {
+      w.add_memory(mb, memory.limits.min, memory.limits.max)
+    }),
+  )
+  // add tables
+  use mb <- result.try(list.try_fold(mod.tables, mb, add_table))
   // add functions
   let sigs = list.map(mod.functions, map_function_signature)
   use #(mb, builders) <- result.try(w.create_function_builders(mb, sigs))
   let builders = list.zip(mod.functions, builders)
   use mb <- result.try(list.try_fold(builders, mb, compile_function))
+  // TODO: add datas
+  // TODO: add elements
+  // TODO: add start
   // add exports
   use mb <- result.try(
     list.map(mod.exports, map_export)
     |> list.try_fold(mb, fn(mb, export) { w.add_export(mb, export) }),
   )
   Ok(mb)
+}
+
+fn add_table(
+  mb: w.ModuleBuilder,
+  table: t.Table(Int),
+) -> Result(w.ModuleBuilder, String) {
+  case table.ref_type, table.expr {
+    t.Nullable(ht), [] ->
+      w.add_table_default(mb, map_limits(table.limits), map_heap_type(ht))
+    t.NonNull(_), [] -> Error("Non-null reference type without initializer")
+    rt, expr -> {
+      use tb <- result.try(w.create_table_builder(
+        mb,
+        map_limits(table.limits),
+        map_ref_type(rt),
+      ))
+      use tb <- result.try(
+        list.map(expr, map_instruction) |> list.try_fold(tb, add_instr),
+      )
+      use tb <- result.try(add_instr(tb, w.End))
+      w.finalize_table(mb, tb)
+    }
+  }
+}
+
+fn add_instr(
+  cb: w.CodeBuilder,
+  instr: w.Instruction,
+) -> Result(w.CodeBuilder, String) {
+  w.add_instruction(cb, instr)
+  |> result.map_error(fn(error) {
+    w.instruction_to_string(instr) <> " -> " <> error
+  })
+}
+
+fn map_limits(limits: t.Limits) -> w.Limits {
+  w.Limits(limits.min, limits.max)
 }
 
 fn map_export(export: t.Export(Int)) -> w.Export {
@@ -62,10 +113,10 @@ fn compile_function(
   )
   use fb <- result.try(
     list.try_fold(func.expr, fb, fn(fb, instr) {
-      w.add_instruction(fb, map_instruction(instr))
+      add_instr(fb, map_instruction(instr))
     }),
   )
-  use fb <- result.try(w.add_instruction(fb, w.End))
+  use fb <- result.try(add_instr(fb, w.End))
   w.finalize_function(mb, fb)
 }
 

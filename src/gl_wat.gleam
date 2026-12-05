@@ -59,10 +59,10 @@ pub fn lexer() {
     )
   let assert Ok(nanfloat_re) =
     regexp.from_string("^[+-]?(inf|nan(:0x" <> hexnum <> ")?)")
-  let assert Ok(str_re) = regexp.from_string(strpat)
+  let assert Ok(str_re) = regexp.from_string("^" <> strpat <> "$")
   let assert Ok(keyword_re) = regexp.from_string("^[a-z]" <> idchar <> "*$")
   let assert Ok(id_re) = regexp.from_string("^[$]" <> idchar <> "+$")
-  let assert Ok(name_id_re) = regexp.from_string("^[$]" <> strpat)
+  let assert Ok(name_id_re) = regexp.from_string("^[$]" <> strpat <> "$")
 
   lexer.simple([
     separated_token(id_re, Id),
@@ -673,7 +673,7 @@ pub type AddressType {
 }
 
 pub type Limits {
-  Limits(min: BigInt, max: Option(BigInt))
+  Limits(min: Int, max: Option(Int))
 }
 
 pub type Data(i) {
@@ -812,7 +812,7 @@ fn empty_id_context() {
   IdContext(e, e, e, e, e, e, e, e, e, [], dict.new(), dict.new())
 }
 
-pub opaque type ParseContext {
+type ParseContext {
   ParseContext(
     types: Int,
     tags: Int,
@@ -829,7 +829,7 @@ pub opaque type ParseContext {
   )
 }
 
-pub fn empty_parse_context() -> ParseContext {
+fn empty_parse_context() -> ParseContext {
   ParseContext(0, 0, 0, 0, 0, 0, 0, 0, False, False, empty_id_context(), [])
 }
 
@@ -841,7 +841,7 @@ type ParseReturn {
   ParseReturn(impl: List(ImplicitFunc), decl: List(Decl))
 }
 
-pub type ExprReturn {
+type ExprReturn {
   ExprReturn(impl: List(ImplicitFunc), instr: List(Instruction(Index)))
 }
 
@@ -1402,7 +1402,7 @@ fn table_parser(ctx: ParseContext) {
             True,
             ctx,
           ))
-          let n = list.length(elems) |> bigi.from_int
+          let n = list.length(elems)
           let limits = Limits(n, Some(n))
           use expr <- nibble.do(case ref_type {
             Nullable(ht) -> nibble.return([RefNull(ht)])
@@ -1613,9 +1613,9 @@ fn memory_parser(ctx: ParseContext) {
           use _ <- nibble.do(nibble.token(LKeyword("data")))
           use data <- nibble.do(string_bytes_parser())
           let n = bit_array.byte_size(data)
-          let n =
-            { { n + page_size - 1 } / page_size }
-            |> bigi.from_int
+          let n = {
+            { n + page_size - 1 } / page_size
+          }
           use _ <- nibble.do(nibble.token(RParen))
           use _ <- nibble.do(nibble.token(RParen))
           nibble.return(
@@ -1659,8 +1659,8 @@ fn memory_type_parser() -> nibble.Parser(#(AddressType, Limits), Token, b) {
 }
 
 fn limits_parser() -> nibble.Parser(Limits, Token, b) {
-  use min <- nibble.do(int64_parser())
-  use max <- nibble.do(int64_parser() |> nibble.optional)
+  use min <- nibble.do(int32_parser())
+  use max <- nibble.do(int32_parser() |> nibble.optional)
   nibble.return(Limits(min:, max:))
 }
 
@@ -1693,24 +1693,26 @@ pub fn string_parser() -> nibble.Parser(String, Token, b) {
   }
 }
 
-fn string_bytes_parser() -> nibble.Parser(BitArray, Token, b) {
+pub fn string_bytes_parser() -> nibble.Parser(BitArray, Token, b) {
   use token <- nibble.do(nibble.any())
   use str <- nibble.do(case token {
     String(str) -> nibble.return(str)
     _ -> nibble.fail("Expected a String token")
   })
-  let bytes = decode_string(str)
-  nibble.return(bytes)
+  case decode_string(str) {
+    Ok(bytes) -> nibble.return(bytes)
+    Error(e) -> nibble.fail(e)
+  }
 }
 
-fn decode_string(str: String) -> BitArray {
-  let assert Ok(data) =
-    str
-    |> string.drop_start(1)
-    |> string.drop_end(1)
-    |> lexer.run(string_lexer())
-  list.map(data, fn(t) { t.value })
-  |> bit_array.concat
+fn decode_string(str: String) -> Result(BitArray, String) {
+  str
+  |> string.drop_start(1)
+  |> string.drop_end(1)
+  |> lexer.run(string_lexer())
+  |> result.map_error(string.inspect)
+  |> result.map(list.map(_, fn(t) { t.value }))
+  |> result.map(bit_array.concat)
 }
 
 fn address_type_parser() -> nibble.Parser(AddressType, Token, b) {
@@ -1955,7 +1957,7 @@ fn instr_parser(ctx: ParseContext) -> nibble.Parser(ExprReturn, Token, a) {
   basic_instr_parser(AnyInstr, ctx)
 }
 
-pub fn folded_instr_parser(
+fn folded_instr_parser(
   ctx: ParseContext,
 ) -> nibble.Parser(ExprReturn, Token, a) {
   basic_instr_parser(FoldedInstr, ctx)
@@ -2028,6 +2030,7 @@ fn basic_instr_parser(
       r(BranchTable(labels, default))
     }
     "br_on_null" -> one_arg_parser(index_parser(), BranchOnNull) |> m
+    "br_on_non_null" -> one_arg_parser(index_parser(), BranchOnNonNull) |> m
     "br_on_cast" ->
       three_arg_parser(
         index_parser(),
@@ -2068,6 +2071,8 @@ fn basic_instr_parser(
       one_arg_parser_optional(index_parser(), IndexInt(0), TableSize) |> m
     "table.grow" ->
       one_arg_parser_optional(index_parser(), IndexInt(0), TableGrow) |> m
+    "table.fill" ->
+      one_arg_parser_optional(index_parser(), IndexInt(0), TableFill) |> m
     "table.copy" ->
       nibble.one_of([
         two_arg_parser(index_parser(), index_parser(), TableCopy) |> m,
@@ -2419,7 +2424,7 @@ fn mem_instr_parser(
       use t <- nibble.do(nibble.any())
       case t {
         Keyword("offset=" <> offset) -> {
-          case int.parse(offset) {
+          case parse_int(offset) {
             Ok(offset) -> nibble.return(offset)
             Error(_) -> nibble.fail("invalid offset=" <> offset)
           }
@@ -2434,7 +2439,8 @@ fn mem_instr_parser(
       use t <- nibble.do(nibble.any())
       case t {
         Keyword("align=" <> align) -> {
-          case int.parse(align) {
+          // TODO: base2log align
+          case parse_int(align) |> result.try(as_pow2) {
             Ok(align) -> nibble.return(align)
             Error(_) -> nibble.fail("invalid align=" <> align)
           }
@@ -2445,6 +2451,18 @@ fn mem_instr_parser(
   )
   let align = option.unwrap(align, 0)
   nibble.return([constr(idx, offset, align)])
+}
+
+fn as_pow2(num: Int) -> Result(Int, Nil) {
+  case num {
+    1 -> Ok(0)
+    num if num < 1 -> Error(Nil)
+    num ->
+      case num % 2 {
+        1 -> Error(Nil)
+        _ -> as_pow2(num / 2)
+      }
+  }
 }
 
 fn one_arg_parser(arg1, constr) {
@@ -2485,20 +2503,24 @@ fn func_type_parser() -> nibble.Parser(Index, Token, a) {
   nibble.return(type_use)
 }
 
-fn int32_parser() -> nibble.Parser(Int, Token, a) {
+pub fn int32_parser() -> nibble.Parser(Int, Token, a) {
   use str <- nibble.do(int_parser())
-  let res = case string.replace(str, "_", "") {
-    "-0x" <> hex -> int.base_parse("-" <> hex, 16)
-    "+0x" <> hex | "0x" <> hex -> int.base_parse(hex, 16)
-    _ -> int.parse(str)
-  }
+  let res = parse_int(str)
   case res {
     Ok(i) -> nibble.return(i)
     Error(_) -> nibble.fail("Invalid i32: " <> str)
   }
 }
 
-fn int64_parser() -> nibble.Parser(BigInt, Token, a) {
+fn parse_int(str: String) -> Result(Int, Nil) {
+  case string.replace(str, "_", "") {
+    "-0x" <> hex -> int.base_parse("-" <> hex, 16)
+    "+0x" <> hex | "0x" <> hex -> int.base_parse(hex, 16)
+    _ -> int.parse(str)
+  }
+}
+
+pub fn int64_parser() -> nibble.Parser(BigInt, Token, a) {
   use str <- nibble.do(int_parser())
   let res = case string.replace(str, "_", "") {
     "-0x" <> hex -> bigi.from_base16("-" <> hex)
@@ -2519,7 +2541,7 @@ fn int_parser() -> nibble.Parser(String, Token, a) {
   }
 }
 
-fn float_parser() -> nibble.Parser(IEEEFloat, Token, a) {
+pub fn float_parser() -> nibble.Parser(IEEEFloat, Token, a) {
   use t <- nibble.do(nibble.any())
   case t {
     Float(str) | Integer(str) ->

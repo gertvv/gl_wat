@@ -130,6 +130,13 @@ pub fn id_lexer_test() {
   assert_lex_self_as(l, "$\"\\u{0x263a}\"", w.Id)
 }
 
+pub fn comment_lexer_test() {
+  let assert Ok(tokens) =
+    lexer.run("\"test\"  ;; some \"other\" (thing)\n", w.lexer())
+  let tokens = list.map(tokens, fn(token) { token.value })
+  assert tokens == [w.String("\"test\"")]
+}
+
 pub fn parse_func_empty_test() {
   let assert Ok(w.Function(
     None,
@@ -502,8 +509,8 @@ pub fn parse_module_memory_test() {
     memories: [w.Memory(None, w.Address32, w.Limits(lo, Some(hi)))],
     ..,
   )) = parse_module("(memory 4 16)")
-  assert bigi.from_int(4) == lo
-  assert bigi.from_int(16) == hi
+  assert 4 == lo
+  assert 16 == hi
 }
 
 pub fn parse_module_memory_with_data_test() {
@@ -514,8 +521,8 @@ pub fn parse_module_memory_with_data_test() {
     ],
     ..,
   )) = parse_module("(memory $d i32 (data \"hello there\"))")
-  assert lo == bigi.one()
-  assert hi == bigi.one()
+  assert lo == 1
+  assert hi == 1
 }
 
 pub fn parse_module_second_memory_with_data_test() {
@@ -529,9 +536,9 @@ pub fn parse_module_second_memory_with_data_test() {
     ],
     ..,
   )) = parse_module("(memory i64 4) (memory $d i32 (data \"hello there\"))")
-  assert lo1 == bigi.from_int(4)
-  assert lo2 == bigi.one()
-  assert hi2 == bigi.one()
+  assert lo1 == 4
+  assert lo2 == 1
+  assert hi2 == 1
 }
 
 pub fn parse_module_memory_inline_import_export_test() {
@@ -549,8 +556,8 @@ pub fn parse_module_memory_inline_import_export_test() {
     ..,
   )) =
     parse_module("(memory $mem (export \"exp\") (import \"mod\" \"imp\") 4 16)")
-  assert lo == bigi.from_int(4)
-  assert hi == bigi.from_int(16)
+  assert lo == 4
+  assert hi == 16
 }
 
 pub fn parse_module_data_test() {
@@ -559,7 +566,7 @@ pub fn parse_module_data_test() {
     datas: [w.ActiveData(None, <<"data">>, w.IndexInt(0), [w.I32Const(12)])],
     ..,
   )) = parse_module("(memory 1) (data (memory 0) (i32.const 12) \"data\")")
-  assert lo == bigi.one()
+  assert lo == 1
 }
 
 pub fn parse_module_table_test() {
@@ -575,7 +582,7 @@ pub fn parse_module_table_test() {
     ],
     ..,
   )) = parse_module("(table $t 8 anyref)")
-  assert lo == bigi.from_int(8)
+  assert lo == 8
 }
 
 pub fn parse_module_table_non_null_requires_initializer_test() {
@@ -597,8 +604,8 @@ pub fn parse_module_table_initializer_test() {
     ],
     ..,
   )) = parse_module("(table i64 8 16 (ref func) ref.func $f)")
-  assert lo == bigi.from_int(8)
-  assert hi == bigi.from_int(16)
+  assert lo == 8
+  assert hi == 16
 }
 
 pub fn parse_module_table_inline_elem_test() {
@@ -624,8 +631,8 @@ pub fn parse_module_table_inline_elem_test() {
     ],
     ..,
   )) = parse_module("(table 8 anyref) (table funcref (elem func $f $g))")
-  assert lo == bigi.from_int(2)
-  assert hi == bigi.from_int(2)
+  assert lo == 2
+  assert hi == 2
 }
 
 pub fn parse_module_table_inline_elem_legacy_test() {
@@ -650,8 +657,8 @@ pub fn parse_module_table_inline_import_export_test() {
     parse_module(
       "(table $tbl (export \"exp\") (import \"mod\" \"imp\") 4 16 funcref)",
     )
-  assert lo == bigi.from_int(4)
-  assert hi == bigi.from_int(16)
+  assert lo == 4
+  assert hi == 16
 }
 
 pub fn parse_module_function_inline_import_export_test() {

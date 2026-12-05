@@ -1,7 +1,9 @@
+import bigi.{type BigInt}
 import exception
 import filepath
 import gl_wasm/wasm
 import gl_wat as w
+import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict
 import gleam/erlang/process
@@ -11,21 +13,42 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import ieee_float.{type IEEEFloat}
 import nibble
 import nibble/lexer
 import simplifile
 import wasmex
 import wat_to_wasm
 
+pub type Literal {
+  LiteralI32(Int)
+  LiteralI64(BigInt)
+  LiteralF32(IEEEFloat)
+  LiteralF64(IEEEFloat)
+  LiteralRefExternNull
+  LiteralRefExtern(Int)
+}
+
 pub type Invoke {
-  Invoke(name: String, args: List(w.ExprReturn))
+  Invoke(name: String, args: List(Literal))
+}
+
+pub type MalformedModule {
+  MalformedBinary(BitArray)
+  MalformedText(String)
+}
+
+pub type InvalidModule {
+  InvalidBinary(BitArray)
+  InvalidText(String)
+  ParsedModule(w.ParsedModule)
 }
 
 pub type TestCase {
-  AssertMalformed(line: Int, module: String, reason: String)
-  AssertInvalid(line: Int, module: w.ParsedModule, reason: String)
+  AssertMalformed(line: Int, module: MalformedModule, reason: String)
+  AssertInvalid(line: Int, module: InvalidModule, reason: String)
   Module(line: Int, module: w.ParsedModule)
-  AssertReturn(line: Int, invoke: Invoke, expect: w.ExprReturn)
+  AssertReturn(line: Int, invoke: Invoke, expect: List(Literal))
   AssertTrap(line: Int, invoke: Invoke, reason: String)
 }
 
@@ -38,6 +61,7 @@ pub fn wast_parser() {
 fn test_case_parser() {
   nibble.one_of([
     module_parser(),
+    invoke_as_assert_parser(),
     assert_return_parser(),
     assert_trap_parser(),
     assert_invalid_parser(),
@@ -45,29 +69,53 @@ fn test_case_parser() {
   ])
 }
 
-fn assert_malformed_parser() -> nibble.Parser(TestCase, w.Token, a) {
+fn assert_invalid_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_invalid")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
-  use module <- nibble.do(w.module_parser())
+  use _ <- nibble.do(nibble.token(w.LKeyword("module")))
+  use module <- nibble.do(
+    nibble.one_of([
+      binary_module_parser() |> nibble.map(InvalidBinary),
+      quoted_module_parser() |> nibble.map(InvalidText),
+      {
+        use module <- nibble.do(w.module_parser())
+        nibble.return(ParsedModule(module))
+      },
+    ]),
+  )
+  use _ <- nibble.do(nibble.token(w.RParen))
   use reason <- nibble.do(w.string_parser())
   use _ <- nibble.do(nibble.token(w.RParen))
   nibble.return(AssertInvalid(line, module, reason))
 }
 
-fn assert_invalid_parser() -> nibble.Parser(TestCase, w.Token, a) {
+fn assert_malformed_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_malformed")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
-  use module <- nibble.do(quoted_module_parser())
+  use _ <- nibble.do(nibble.token(w.LKeyword("module")))
+  use module <- nibble.do(
+    nibble.one_of([
+      quoted_module_parser() |> nibble.map(MalformedText),
+      binary_module_parser() |> nibble.map(MalformedBinary),
+    ]),
+  )
+  use _ <- nibble.do(nibble.token(w.RParen))
   use reason <- nibble.do(w.string_parser())
   use _ <- nibble.do(nibble.token(w.RParen))
   nibble.return(AssertMalformed(line, module, reason))
 }
 
 fn quoted_module_parser() -> nibble.Parser(String, w.Token, a) {
-  use _ <- nibble.do(nibble.token(w.LKeyword("module")))
   use _ <- nibble.do(nibble.token(w.Keyword("quote")))
-  use module <- nibble.do(w.string_parser())
-  use _ <- nibble.do(nibble.token(w.RParen))
+  use module <- nibble.do(nibble.many1(w.string_parser()))
+  let module = string.join(module, "\n")
+  nibble.return(module)
+}
+
+fn binary_module_parser() {
+  use _ <- nibble.do(nibble.token(w.Keyword("binary")))
+  use module <- nibble.do(nibble.many1(w.string_bytes_parser()))
+  let module = bit_array.concat(module)
   nibble.return(module)
 }
 
@@ -92,17 +140,62 @@ fn assert_return_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_return")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
   use invoke <- nibble.do(invoke_parser())
-  use expect <- nibble.do(w.folded_instr_parser(w.empty_parse_context()))
+  use expect <- nibble.do(nibble.many(literal_parser()))
   use _ <- nibble.do(nibble.token(w.RParen))
   nibble.return(AssertReturn(line, invoke:, expect:))
+}
+
+fn invoke_as_assert_parser() {
+  use invoke <- nibble.do(invoke_parser())
+  use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
+  nibble.return(AssertReturn(line, invoke:, expect: []))
+}
+
+fn literal_parser() -> nibble.Parser(Literal, w.Token, a) {
+  nibble.one_of([
+    {
+      use _ <- nibble.do(nibble.token(w.LKeyword("i32.const")))
+      use val <- nibble.do(w.int32_parser())
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(LiteralI32(val))
+    },
+    {
+      use _ <- nibble.do(nibble.token(w.LKeyword("i64.const")))
+      use val <- nibble.do(w.int64_parser())
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(LiteralI64(val))
+    },
+    {
+      use _ <- nibble.do(nibble.token(w.LKeyword("f32.const")))
+      use val <- nibble.do(w.float_parser())
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(LiteralF32(val))
+    },
+    {
+      use _ <- nibble.do(nibble.token(w.LKeyword("f64.const")))
+      use val <- nibble.do(w.float_parser())
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(LiteralF64(val))
+    },
+    {
+      use _ <- nibble.do(nibble.token(w.LKeyword("ref.null")))
+      use _ <- nibble.do(nibble.token(w.Keyword("extern")))
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(LiteralRefExternNull)
+    },
+    {
+      use _ <- nibble.do(nibble.token(w.LKeyword("ref.extern")))
+      use idx <- nibble.do(w.int32_parser())
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(LiteralRefExtern(idx))
+    },
+  ])
 }
 
 fn invoke_parser() -> nibble.Parser(Invoke, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("invoke")))
   use name <- nibble.do(w.string_parser())
-  use args <- nibble.do(
-    nibble.many(w.folded_instr_parser(w.empty_parse_context())),
-  )
+  use args <- nibble.do(nibble.many(literal_parser()))
   use _ <- nibble.do(nibble.token(w.RParen))
   nibble.return(Invoke(name:, args:))
 }
@@ -142,6 +235,8 @@ pub fn main() {
       |> string.remove_prefix(testsuite_dir)
       |> string.remove_suffix(".wast")
     })
+    |> list.filter(fn(name) { !string.starts_with(name, "simd/") })
+    |> list.sort(string.compare)
     |> list.map(fn(name) {
       let res = run_wast_file(name)
       case res {
@@ -246,13 +341,19 @@ fn run_tests(test_cases) {
 fn run_test_case(ctx, test_case) {
   use <- exception.rescue()
   case test_case {
-    AssertMalformed(line:, module:, reason:) -> {
+    AssertMalformed(line:, module: MalformedText(module), reason:) -> {
       case try_parse(module) {
         Ok(_) -> done(ctx, Fail(line, "malformed: " <> reason, "valid"))
         Error(_) -> done(ctx, Pass(line))
       }
     }
-    AssertInvalid(line:, module:, reason:) -> {
+    AssertMalformed(line:, module: MalformedBinary(_), reason: _) ->
+      done(ctx, Skip(line, reason: "binary module not supported"))
+    AssertInvalid(line:, module: InvalidBinary(_), reason: _) ->
+      done(ctx, Skip(line, reason: "binary module not supported"))
+    AssertInvalid(line:, module: InvalidText(_), reason: _) ->
+      done(ctx, Skip(line, reason: "invalid quoted module not supported"))
+    AssertInvalid(line:, module: ParsedModule(module), reason:) -> {
       // TODO: ideally don't ignore the expected reason
       case try_compile(module) {
         Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
@@ -268,8 +369,8 @@ fn run_test_case(ctx, test_case) {
     }
     AssertReturn(line:, invoke:, expect:) -> {
       case
-        call_function_for_num(ctx.module, invoke),
-        expr_to_wasmex_num(expect)
+        call_function(ctx.module, invoke),
+        list.try_map(expect, literal_to_wasmex_num)
       {
         Ok(actual), Ok(expect) -> {
           case expect == actual {
@@ -306,34 +407,21 @@ fn try_parse(src: String) -> Result(w.ParsedModule, String) {
   nibble.run(tokens, w.module_parser()) |> result.map_error(string.inspect)
 }
 
-fn call_function_for_num(
-  instance: Option(process.Pid),
-  invoke: Invoke,
-) -> Result(wasmex.Number, String) {
-  use return <- result.try(call_function(instance, invoke))
-  case return {
-    [] -> Error("Not enough return values")
-    [num] -> Ok(num)
-    [_, ..] -> Error("Too many return values")
-  }
-}
-
 fn call_function(module: Option(process.Pid), invoke: Invoke) {
   use instance <- result.try(option.to_result(
     module,
     "invoke without a current module",
   ))
 
-  use args <- result.try(list.try_map(invoke.args, expr_to_wasmex_num))
+  use args <- result.try(list.try_map(invoke.args, literal_to_wasmex_num))
 
   wasmex.call_function(instance, invoke.name, args, 5)
 }
 
-fn expr_to_wasmex_num(arg: w.ExprReturn) -> Result(wasmex.Number, String) {
-  let w.ExprReturn(instr:, ..) = arg
-  case instr {
-    [w.I32Const(val)] -> Ok(wasmex.NumInt(val))
-    _ -> Error("Unable to convert to number: " <> string.inspect(instr))
+fn literal_to_wasmex_num(arg: Literal) -> Result(wasmex.Number, String) {
+  case arg {
+    LiteralI32(val) -> Ok(wasmex.NumInt(val))
+    _ -> Error("Unable to convert to number: " <> string.inspect(arg))
   }
 }
 
@@ -362,7 +450,11 @@ fn done(ctx: TestContext, result: TestResult) -> TestContext {
 fn try_compile(module: w.ParsedModule) {
   let w.ParsedModule(module:, id_context:) = module
   w.resolve_indices(module, id_context)
-  |> result.try(wat_to_wasm.compile_module)
+  |> result.map_error(string.append("Resolve indices: ", _))
+  |> result.try(fn(mod) {
+    wat_to_wasm.compile_module(mod)
+    |> result.map_error(string.append("Compile module: ", _))
+  })
   |> result.try(fn(module) {
     wasm.emit_module(module, wat_to_wasm.memory_output_stream())
     |> result.map_error(string.inspect)
