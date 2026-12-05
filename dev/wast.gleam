@@ -304,6 +304,8 @@ pub fn main() {
   Nil
 }
 
+const html_head = "<head>" <> "<style>.pass { display: none; }</style></head>"
+
 fn run_wast_file(test_name) -> Result(Nil, String) {
   io.println("")
   io.println(string.repeat("=", 80))
@@ -334,7 +336,9 @@ fn run_wast_file(test_name) -> Result(Nil, String) {
   let report =
     list.reverse(res.results)
     |> list.map(fn(res) {
-      "<tr><td><a href='https://www.github.com/WebAssembly/spec/blob/"
+      "<tr class='"
+      <> result_name(res)
+      <> "'><td><a href='https://www.github.com/WebAssembly/spec/blob/"
       <> branch_name
       <> "/test/core/"
       <> test_name
@@ -367,9 +371,31 @@ fn run_wast_file(test_name) -> Result(Nil, String) {
   let assert Ok(_) =
     simplifile.write(
       "reports/" <> test_name <> ".html",
-      "<html><table>" <> string.join(report, "\n") <> "</table></html>",
+      "<html>"
+        <> html_head
+        <> "<body><p>"
+        <> " ✅ "
+        <> int.to_string(res.num_pass)
+        <> " 🙈 "
+        <> int.to_string(res.num_skip)
+        <> " 👎 "
+        <> int.to_string(res.num_fail)
+        <> " 💥 "
+        <> int.to_string(res.num_boom)
+        <> "</p><table>"
+        <> string.join(report, "\n")
+        <> "</table></body></html>",
     )
   Ok(Nil)
+}
+
+fn result_name(res: TestResult) -> String {
+  case res {
+    Boom(..) -> "boom"
+    Fail(..) -> "fail"
+    Skip(..) -> "skip"
+    Pass(..) -> "pass"
+  }
 }
 
 fn run_tests(test_cases) {
