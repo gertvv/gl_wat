@@ -52,6 +52,7 @@ pub type TestCase {
   AssertInvalid(line: Int, module: InvalidModule, reason: String)
   Module(line: Int, module: w.ParsedModule)
   AssertReturn(line: Int, invoke: Invoke, expect: List(Literal))
+  AssertException(line: Int, invoke: Invoke)
   AssertTrap(line: Int, invoke: Invoke, reason: String)
   AssertExhaustion(line: Int, invoke: Invoke, reason: String)
   AssertUnlinkable(line: Int, module: w.ParsedModule, reason: String)
@@ -69,6 +70,7 @@ fn test_case_parser() {
     module_parser(),
     invoke_as_assert_parser(),
     assert_return_parser(),
+    assert_exception_parser(),
     assert_trap_parser(),
     assert_exhaustion_parser(),
     assert_unlinkable_parser(),
@@ -178,6 +180,14 @@ fn assert_return_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use expect <- nibble.do(nibble.many(literal_parser()))
   use _ <- nibble.do(nibble.token(w.RParen))
   nibble.return(AssertReturn(line, invoke:, expect:))
+}
+
+fn assert_exception_parser() -> nibble.Parser(TestCase, w.Token, a) {
+  use _ <- nibble.do(nibble.token(w.LKeyword("assert_exception")))
+  use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
+  use invoke <- nibble.do(invoke_parser())
+  use _ <- nibble.do(nibble.token(w.RParen))
+  nibble.return(AssertException(line, invoke:))
 }
 
 fn invoke_as_assert_parser() {
@@ -522,6 +532,7 @@ fn run_test_case(ctx, test_case) {
         Error(e), _ | _, Error(e) -> done(ctx, Boom(line, e))
       }
     }
+    AssertException(line:, invoke:) -> todo
     AssertTrap(line:, invoke:, reason: _) -> {
       case call_function(ctx.instance, invoke) {
         Ok(actual) ->

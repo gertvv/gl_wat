@@ -197,6 +197,7 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.If(label: _, block_type: bt) -> w.If(map_block_type(bt))
     t.Else(label: _) -> w.Else
     t.End(label: _) -> w.End
+    t.TryTable(..) -> todo
     t.Branch(label_index:) -> w.Branch(label_index:)
     t.BranchIf(label_index:) -> w.BranchIf(label_index:)
     t.BranchTable(label_indices:, default_label_index:) ->

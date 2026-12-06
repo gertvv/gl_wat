@@ -372,6 +372,13 @@ pub type PackedType {
   I16
 }
 
+pub type Catch(i) {
+  Catch(tag_index: i, label_index: i)
+  CatchRef(tag_index: i, label_index: i)
+  CatchAll(label_index: i)
+  CatchAllRef(label_index: i)
+}
+
 pub type Instruction(i) {
   // Control instructions
   Unreachable
@@ -381,7 +388,11 @@ pub type Instruction(i) {
   If(label: Option(String), block_type: BlockType(i))
   Else(label: Option(String))
   End(label: Option(String))
-  // TODO: exceptions
+  TryTable(
+    label: Option(String),
+    block_type: BlockType(i),
+    catch: List(Catch(i)),
+  )
   Branch(label_index: i)
   BranchIf(label_index: i)
   BranchTable(label_indices: List(i), default_label_index: i)
@@ -1578,7 +1589,7 @@ fn data_parser(ctx: ParseContext) {
   nibble.one_of([
     {
       // passive data
-      use data <- nibble.do(string_bytes_parser())
+      use data <- nibble.do(data_bytes_parser())
       use _ <- nibble.do(nibble.token(RParen))
       nibble.return(DataDecl(PassiveData(id:, data:)) |> ret_one)
     },
@@ -1590,7 +1601,7 @@ fn data_parser(ctx: ParseContext) {
         IndexInt(0),
       ))
       use ExprReturn(impl:, instr: offset) <- nibble.do(offset_parser(ctx))
-      use data <- nibble.do(string_bytes_parser())
+      use data <- nibble.do(data_bytes_parser())
       use _ <- nibble.do(nibble.token(RParen))
       nibble.return(
         ParseReturn(impl, [
@@ -1599,6 +1610,11 @@ fn data_parser(ctx: ParseContext) {
       )
     },
   ])
+}
+
+fn data_bytes_parser() -> nibble.Parser(BitArray, Token, b) {
+  use bytes <- nibble.do(nibble.many(string_bytes_parser()))
+  nibble.return(bit_array.concat(bytes))
 }
 
 fn offset_parser(ctx: ParseContext) -> nibble.Parser(ExprReturn, Token, b) {
@@ -2061,7 +2077,12 @@ fn basic_instr_parser(
     }
     "else" -> one_arg_parser(nibble.optional(id_parser()), Else) |> m
     "end" -> one_arg_parser(nibble.optional(id_parser()), End) |> m
-    // TODO: try/catch
+    "try_table" -> {
+      use label <- nibble.do(nibble.optional(id_parser()))
+      use #(impl, block_type) <- nibble.do(block_type_parser())
+      use catch <- nibble.do(nibble.many(catch_parser()))
+      ExprReturn(impl, [TryTable(label:, block_type:, catch:)]) |> nibble.return
+    }
     "br" -> one_arg_parser(index_parser(), Branch) |> m
     "br_if" -> one_arg_parser(index_parser(), BranchIf) |> m
     "br_table" -> {
@@ -2403,6 +2424,37 @@ fn basic_instr_parser(
     }
     _ -> nibble.return(expr)
   }
+}
+
+fn catch_parser() -> nibble.Parser(Catch(Index), Token, a) {
+  nibble.one_of([
+    {
+      use _ <- nibble.do(nibble.token(LKeyword("catch")))
+      use tag_index <- nibble.do(index_parser())
+      use label_index <- nibble.do(index_parser())
+      use _ <- nibble.do(nibble.token(RParen))
+      nibble.return(Catch(tag_index:, label_index:))
+    },
+    {
+      use _ <- nibble.do(nibble.token(LKeyword("catch_ref")))
+      use tag_index <- nibble.do(index_parser())
+      use label_index <- nibble.do(index_parser())
+      use _ <- nibble.do(nibble.token(RParen))
+      nibble.return(CatchRef(tag_index:, label_index:))
+    },
+    {
+      use _ <- nibble.do(nibble.token(LKeyword("catch_all")))
+      use label_index <- nibble.do(index_parser())
+      use _ <- nibble.do(nibble.token(RParen))
+      nibble.return(CatchAll(label_index:))
+    },
+    {
+      use _ <- nibble.do(nibble.token(LKeyword("catch_all_ref")))
+      use label_index <- nibble.do(index_parser())
+      use _ <- nibble.do(nibble.token(RParen))
+      nibble.return(CatchAllRef(label_index:))
+    },
+  ])
 }
 
 fn call_indirect_parser(constr) {
@@ -3093,6 +3145,11 @@ fn resolve_ids_instr(
       result.replace(check_block_label(label, ctx, "else"), Else(label:))
     End(label:) ->
       result.replace(check_block_label(label, ctx, "end"), End(label:))
+    TryTable(label:, block_type:, catch:) -> {
+      use block_type <- result.try(resolve_ids_block_type(block_type, ctx))
+      use catch <- result.map(list.try_map(catch, resolve_ids_catch(_, ctx)))
+      TryTable(label:, block_type:, catch:)
+    }
     Branch(label_index:) -> result.map(resolve_label(label_index, ctx), Branch)
     BranchIf(label_index:) ->
       result.map(resolve_label(label_index, ctx), BranchIf)
@@ -3468,6 +3525,32 @@ fn resolve_ids_instr(
     I64ReinterpretF64 -> I64ReinterpretF64 |> Ok
     F32ReinterpretI32 -> F32ReinterpretI32 |> Ok
     F64ReinterpretI64 -> F64ReinterpretI64 |> Ok
+  }
+}
+
+fn resolve_ids_catch(
+  catch: Catch(Index),
+  ctx: IdContext,
+) -> Result(Catch(Int), String) {
+  case catch {
+    Catch(tag_index:, label_index:) -> {
+      use tag_index <- result.try(resolve_tag(tag_index, ctx))
+      use label_index <- result.map(resolve_label(label_index, ctx))
+      Catch(tag_index:, label_index:)
+    }
+    CatchRef(tag_index:, label_index:) -> {
+      use tag_index <- result.try(resolve_tag(tag_index, ctx))
+      use label_index <- result.map(resolve_label(label_index, ctx))
+      CatchRef(tag_index:, label_index:)
+    }
+    CatchAll(label_index:) -> {
+      use label_index <- result.map(resolve_label(label_index, ctx))
+      CatchAll(label_index:)
+    }
+    CatchAllRef(label_index:) -> {
+      use label_index <- result.map(resolve_label(label_index, ctx))
+      CatchAllRef(label_index:)
+    }
   }
 }
 
