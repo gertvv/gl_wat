@@ -52,7 +52,21 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
   use mb <- result.try(
     list.try_fold(mod.tags, mb, fn(mb, tag) { w.add_tag(mb, tag.type_) }),
   )
-  // TODO: add globals
+  use mb <- result.try(
+    list.try_fold(mod.globals, mb, fn(mb, global) {
+      use #(mb, gb) <- result.try(w.create_global_builder(
+        mb,
+        None,
+        map_mutability(global.mutability),
+        map_value_type(global.value_type),
+      ))
+      use gb <- result.try(
+        list.map(global.expr, map_instruction) |> list.try_fold(gb, add_instr),
+      )
+      use gb <- result.try(w.add_instruction(gb, w.End))
+      w.finalize_global(mb, gb)
+    }),
+  )
   // add memories
   use mb <- result.try(
     list.try_fold(mod.memories, mb, fn(mb, memory) {

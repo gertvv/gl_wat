@@ -6,7 +6,6 @@ import gl_wat as w
 import gleam/bit_array
 import gleam/bytes_tree
 import gleam/dict
-import gleam/dynamic
 import gleam/erlang/process
 import gleam/int
 import gleam/io
@@ -281,23 +280,19 @@ type TestContext {
 
 fn new_test_context() {
   let assert Ok(store) = wasmex.new_store()
-  let imports =
-    dict.from_list([
-      #(
-        "spectest",
-        dict.from_list([
-          #(
-            "print_i32",
-            wasmex.Func(
-              [wasmex.I32],
-              [],
-              wasmex.Func1(fn(_, _) { dynamic.nil() }),
-            ),
-          ),
-        ]),
-      ),
-    ])
-  TestContext(store, imports, None, dict.new(), None, 0, 0, 0, 0, [])
+  let assert Ok(spectest) =
+    {
+      "(module\n"
+      <> "(func (export \"print_i32\") (param i32))\n"
+      <> "(memory (export \"memory\") 1 2)\n"
+      <> "(global (export \"global_i32\") i32 (i32.const 0))\n"
+      <> ")"
+    }
+    |> try_parse
+    |> result.try(try_compile(store, _))
+  let modules =
+    dict.from_list([#("spectest", wasmex.Compiled(spectest, dict.new()))])
+  TestContext(store, dict.new(), None, modules, None, 0, 0, 0, 0, [])
 }
 
 const testsuite_dir = "spec/test/core/"

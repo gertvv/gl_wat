@@ -801,6 +801,15 @@ pub fn no_imports_after_non_import_declarations_test() {
     |> errors_include(msg)
 }
 
+pub fn parse_module_global_inline_import_test() {
+  let assert Ok(w.Module(
+    imports: [
+      w.ImportGlobal("spectest", "global_i32", None, w.Immutable, w.I32),
+    ],
+    ..,
+  )) = parse_module("(global (import \"spectest\" \"global_i32\") i32)")
+}
+
 pub fn resolve_func_ids_test() {
   let assert Ok(w.Module(
     functions: [
@@ -1001,7 +1010,7 @@ fn errors_include(res: Result(r, List(nibble.DeadEnd(a, b))), str) {
 fn parse_func(str) {
   let assert Ok(tokens) = lexer.run(str, w.lexer())
   let tokens = w.simplify(tokens)
-  nibble.run(tokens, w.module_parser())
+  nibble.run(tokens, w.only_module_parser())
   |> result.map(fn(p) { p.module })
   |> result.map(fn(mod) {
     let assert w.Module(
@@ -1025,12 +1034,12 @@ fn parse_func(str) {
 fn parse_module(str: String) {
   let assert Ok(tokens) = lexer.run(str, w.lexer())
   let tokens = w.simplify(tokens)
-  nibble.run(tokens, w.module_parser()) |> result.map(fn(p) { p.module })
+  nibble.run(tokens, w.only_module_parser()) |> result.map(fn(p) { p.module })
 }
 
 fn parse_and_resolve_module(src: String) {
   let assert Ok(tokens) = lexer.run(src, w.lexer()) |> result.map(w.simplify)
   let assert Ok(w.ParsedModule(mod, ctx)) =
-    nibble.run(tokens, w.module_parser())
+    nibble.run(tokens, w.only_module_parser())
   w.resolve_indices(mod, ctx)
 }

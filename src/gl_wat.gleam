@@ -905,6 +905,12 @@ fn ret_many(decl: List(Decl)) {
   ParseReturn([], decl)
 }
 
+pub fn only_module_parser() -> nibble.Parser(ParsedModule, Token, b) {
+  use mod <- nibble.do(module_parser())
+  use _ <- nibble.do(nibble.eof())
+  nibble.return(mod)
+}
+
 pub fn module_parser() -> nibble.Parser(ParsedModule, Token, b) {
   use mod <- nibble.do(nibble.optional(nibble.token(LKeyword("module"))))
   use #(id, #(ctx, decl)) <- nibble.do(case mod {
@@ -1648,6 +1654,7 @@ fn memory_parser(ctx: ParseContext) {
       // inline import case
       use #(module_name, import_name) <- nibble.do(inline_import_parser(ctx))
       use #(address_type, limits) <- nibble.do(memory_type_parser())
+      use _ <- nibble.do(nibble.token(RParen))
       nibble.return(
         [
           ImportDecl(ImportMemory(
@@ -1698,9 +1705,7 @@ fn memory_parser(ctx: ParseContext) {
           use limits <- nibble.do(limits_parser())
           use _ <- nibble.do(nibble.token(RParen))
           nibble.return(
-            [
-              MemoryDecl(Memory(id:, address_type:, limits:)),
-            ]
+            [MemoryDecl(Memory(id:, address_type:, limits:)), ..exports]
             |> ret_many,
           )
         },
@@ -1732,13 +1737,13 @@ fn inline_import_parser(
   ctx: ParseContext,
 ) -> nibble.Parser(#(String, String), Token, b) {
   use _ <- nibble.do(nibble.token(LKeyword("import")))
+  use mod_name <- nibble.do(string_parser())
+  use imp_name <- nibble.do(string_parser())
+  use _ <- nibble.do(nibble.token(RParen))
   use _ <- nibble.do(nibble.guard(
     !ctx.non_import_defs,
     "imports must occur before all non-import definitions",
   ))
-  use mod_name <- nibble.do(string_parser())
-  use imp_name <- nibble.do(string_parser())
-  use _ <- nibble.do(nibble.token(RParen))
   nibble.return(#(mod_name, imp_name))
 }
 
@@ -1791,6 +1796,7 @@ fn global_parser(ctx: ParseContext) {
       // inline import case
       use #(module_name, import_name) <- nibble.do(inline_import_parser(ctx))
       use #(mutability, value_type) <- nibble.do(global_type_parser())
+      use _ <- nibble.do(nibble.token(RParen))
       nibble.return(
         [
           ImportDecl(ImportGlobal(
