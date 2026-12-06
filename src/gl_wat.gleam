@@ -95,18 +95,25 @@ fn parse_float(str: String) -> Result(IEEEFloat, String) {
       Error("Non-canonical NaN not supported")
     "+0x" <> _ | "0x" <> _ | "-0x" <> _ ->
       parse_hexfloat(string.replace(str, "_", ""))
-    str -> {
-      let str = string.replace(str, "_", "")
-      let str = case string.contains(str, ".") {
-        True -> str
-        False -> str <> ".0"
-      }
-      let f = ieee_float.parse(str)
-      case ieee_float.is_nan(f) {
-        True -> Error("Invalid float value: " <> str)
-        False -> Ok(f)
-      }
+    str -> parse_decfloat(string.replace(str, "_", ""))
+  }
+}
+
+pub fn parse_decfloat(str: String) -> Result(IEEEFloat, String) {
+  // ieee_float does not allow missing decimal point...
+  let def = fn(str) {
+    case str == "" {
+      True -> "0"
+      False -> str
     }
+  }
+  let #(mant, exp) = string.split_once(str, "e") |> result.unwrap(#(str, "0"))
+  let #(whole, frac) =
+    string.split_once(mant, ".") |> result.unwrap(#(mant, "0"))
+  let f = ieee_float.parse(def(whole) <> "." <> def(frac) <> "e" <> def(exp))
+  case ieee_float.is_nan(f) {
+    True -> Error("Invalid float value: " <> str)
+    False -> Ok(f)
   }
 }
 
@@ -1166,7 +1173,7 @@ fn assign_id(
 fn tag_parser(ctx: ParseContext) {
   use _ <- nibble.do(nibble.token(LKeyword("tag")))
   use id <- nibble.do(id_parser() |> nibble.optional)
-  use exports <- nibble.do(inline_exports_parser(ctx.tables, ExportTable))
+  use exports <- nibble.do(inline_exports_parser(ctx.tags, ExportTag))
   nibble.one_of([
     {
       use #(module_name, import_name) <- nibble.do(inline_import_parser(ctx))

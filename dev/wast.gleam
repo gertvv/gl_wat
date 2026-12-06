@@ -29,6 +29,7 @@ pub type Literal {
   LiteralRefExternNull
   LiteralRefFuncNull
   LiteralRefExtern(Int)
+  LiteralRefFunc(Option(Int))
 }
 
 pub type Invoke {
@@ -52,6 +53,8 @@ pub type TestCase {
   Module(line: Int, module: w.ParsedModule)
   AssertReturn(line: Int, invoke: Invoke, expect: List(Literal))
   AssertTrap(line: Int, invoke: Invoke, reason: String)
+  AssertExhaustion(line: Int, invoke: Invoke, reason: String)
+  AssertUnlinkable(line: Int, module: w.ParsedModule, reason: String)
   Register(line: Int, name: String)
 }
 
@@ -67,6 +70,8 @@ fn test_case_parser() {
     invoke_as_assert_parser(),
     assert_return_parser(),
     assert_trap_parser(),
+    assert_exhaustion_parser(),
+    assert_unlinkable_parser(),
     assert_invalid_parser(),
     assert_malformed_parser(),
     register_parser(),
@@ -148,6 +153,24 @@ fn assert_trap_parser() -> nibble.Parser(TestCase, w.Token, a) {
   nibble.return(AssertTrap(line, invoke:, reason:))
 }
 
+fn assert_exhaustion_parser() -> nibble.Parser(TestCase, w.Token, a) {
+  use _ <- nibble.do(nibble.token(w.LKeyword("assert_exhaustion")))
+  use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
+  use invoke <- nibble.do(invoke_parser())
+  use reason <- nibble.do(w.string_parser())
+  use _ <- nibble.do(nibble.token(w.RParen))
+  nibble.return(AssertExhaustion(line, invoke:, reason:))
+}
+
+fn assert_unlinkable_parser() -> nibble.Parser(TestCase, w.Token, a) {
+  use _ <- nibble.do(nibble.token(w.LKeyword("assert_unlinkable")))
+  use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
+  use module <- nibble.do(w.module_parser())
+  use reason <- nibble.do(w.string_parser())
+  use _ <- nibble.do(nibble.token(w.RParen))
+  nibble.return(AssertUnlinkable(line, module:, reason:))
+}
+
 fn assert_return_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_return")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
@@ -206,6 +229,12 @@ fn literal_parser() -> nibble.Parser(Literal, w.Token, a) {
       use idx <- nibble.do(w.int32_parser())
       use _ <- nibble.do(nibble.token(w.RParen))
       nibble.return(LiteralRefExtern(idx))
+    },
+    {
+      use _ <- nibble.do(nibble.token(w.LKeyword("ref.func")))
+      use idx <- nibble.do(w.int32_parser() |> nibble.optional)
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(LiteralRefFunc(idx))
     },
   ])
 }
@@ -504,6 +533,8 @@ fn run_test_case(ctx, test_case) {
           }
       }
     }
+    AssertExhaustion(line:, invoke:, reason:) -> todo
+    AssertUnlinkable(line:, module:, reason:) -> todo
   }
 }
 

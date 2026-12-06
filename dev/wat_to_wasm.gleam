@@ -49,7 +49,9 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
       }
     }),
   )
-  // TODO: add tags
+  use mb <- result.try(
+    list.try_fold(mod.tags, mb, fn(mb, tag) { w.add_tag(mb, tag.type_) }),
+  )
   // TODO: add globals
   // add memories
   use mb <- result.try(

@@ -109,6 +109,16 @@ pub fn parse_hexfloat_test() {
   let assert Error("Too large: 0x1p1024") = w.parse_hexfloat("0x1p1024")
 }
 
+pub fn parse_decfloat_test() {
+  let fstr = fn(str) {
+    w.parse_decfloat(str) |> result.map(ieee_float.to_string)
+  }
+
+  let assert Ok("1.0") = fstr("1")
+  let assert Ok("10.0") = fstr("1e1")
+  let assert Ok("123.0") = fstr("123.")
+}
+
 pub fn str_lexer_test() {
   let l = w.lexer()
   assert_lex_self_as(l, "\"Hello, World!\"", w.String)
@@ -951,6 +961,27 @@ pub fn resolve_nested_block_implicit_type_test() {
     }
     _ -> panic as { "invalid type index " <> int.to_string(idx0) }
   }
+}
+
+pub fn module_tag_exports_test() {
+  let assert Ok(w.Module(
+    tags: [
+      _,
+      _,
+      w.Tag(params: [w.Param(None, w.I32)], ..),
+      w.Tag(params: [w.Param(None, w.I32), w.Param(None, w.F32)], ..),
+    ],
+    exports:,
+    ..,
+  )) =
+    parse_module(
+      "(module (tag) (tag (param i32)) (tag (export \"t2\") (param i32)) (tag $t3 (param i32 f32)) (export \"t3\" (tag 3)) )",
+    )
+  assert exports
+    == [
+      w.ExportTag("t2", w.IndexInt(2)),
+      w.ExportTag("t3", w.IndexInt(3)),
+    ]
 }
 
 fn assert_lex_self_as(l, input, fun) {
