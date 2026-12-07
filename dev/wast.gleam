@@ -11,6 +11,7 @@ import gleam/int
 import gleam/io
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/pair
 import gleam/result
 import gleam/string
 import ieee_float.{type IEEEFloat}
@@ -25,10 +26,35 @@ pub type Literal {
   LiteralI64(BigInt)
   LiteralF32(IEEEFloat)
   LiteralF64(IEEEFloat)
-  LiteralRefExternNull
-  LiteralRefFuncNull
-  LiteralRefExtern(Int)
-  LiteralRefFunc(Option(Int))
+  LiteralNull(RefType)
+  LiteralRef(RefType, Int)
+}
+
+pub type RefType {
+  RefFunc
+  RefExtern
+  RefHost
+  RefArray
+  RefStruct
+  RefI31
+  RefEq
+  RefAny
+}
+
+const ref_types = [
+  #("func", "ref.func", RefFunc),
+  #("extern", "ref.extern", RefExtern),
+  #("host", "ref.host", RefHost),
+  #("array", "ref.array", RefArray),
+  #("struct", "ref.struct", RefStruct),
+  #("i31", "ref.i31", RefI31),
+  #("eq", "ref.eq", RefEq),
+  #("any", "ref.any", RefAny),
+]
+
+pub type Expectation {
+  Literal(Literal)
+  TypeExpectation(RefType)
 }
 
 pub type Invoke {
@@ -50,7 +76,7 @@ pub type TestCase {
   AssertMalformed(line: Int, module: MalformedModule, reason: String)
   AssertInvalid(line: Int, module: InvalidModule, reason: String)
   Module(line: Int, module: w.ParsedModule)
-  AssertReturn(line: Int, invoke: Invoke, expect: List(Literal))
+  AssertReturn(line: Int, invoke: Invoke, expect: List(Expectation))
   AssertException(line: Int, invoke: Invoke)
   AssertTrap(line: Int, invoke: Invoke, reason: String)
   AssertExhaustion(line: Int, invoke: Invoke, reason: String)
@@ -176,7 +202,7 @@ fn assert_return_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_return")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
   use invoke <- nibble.do(invoke_parser())
-  use expect <- nibble.do(nibble.many(literal_parser()))
+  use expect <- nibble.do(nibble.many(expectation_parser()))
   use _ <- nibble.do(nibble.token(w.RParen))
   nibble.return(AssertReturn(line, invoke:, expect:))
 }
@@ -193,6 +219,23 @@ fn invoke_as_assert_parser() {
   use invoke <- nibble.do(invoke_parser())
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
   nibble.return(AssertReturn(line, invoke:, expect: []))
+}
+
+fn expectation_parser() {
+  nibble.one_of(
+    list.map(ref_types, fn(t) {
+      let #(_, str, ref) = t
+
+      use _ <- nibble.do(nibble.token(w.LKeyword(str)))
+      use idx <- nibble.do(w.int32_parser() |> nibble.optional)
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(case idx {
+        Some(idx) -> Literal(LiteralRef(ref, idx))
+        None -> TypeExpectation(ref)
+      })
+    })
+    |> list.append([literal_parser() |> nibble.map(Literal)]),
+  )
 }
 
 fn literal_parser() -> nibble.Parser(Literal, w.Token, a) {
@@ -224,27 +267,23 @@ fn literal_parser() -> nibble.Parser(Literal, w.Token, a) {
     {
       use _ <- nibble.do(nibble.token(w.LKeyword("ref.null")))
       use lit <- nibble.do(
-        nibble.one_of([
-          nibble.token(w.Keyword("extern"))
-            |> nibble.replace(LiteralRefExternNull),
-          nibble.token(w.Keyword("func")) |> nibble.replace(LiteralRefFuncNull),
-        ]),
+        nibble.one_of(
+          list.map(ref_types, fn(t) {
+            let #(str, _, ref) = t
+            nibble.token(w.Keyword(str)) |> nibble.replace(LiteralNull(ref))
+          }),
+        ),
       )
       use _ <- nibble.do(nibble.token(w.RParen))
       nibble.return(lit)
     },
-    {
-      use _ <- nibble.do(nibble.token(w.LKeyword("ref.extern")))
+    ..list.map(ref_types, fn(t) {
+      let #(_, str, ref) = t
+      use _ <- nibble.do(nibble.token(w.LKeyword(str)))
       use idx <- nibble.do(w.int32_parser())
       use _ <- nibble.do(nibble.token(w.RParen))
-      nibble.return(LiteralRefExtern(idx))
-    },
-    {
-      use _ <- nibble.do(nibble.token(w.LKeyword("ref.func")))
-      use idx <- nibble.do(w.int32_parser() |> nibble.optional)
-      use _ <- nibble.do(nibble.token(w.RParen))
-      nibble.return(LiteralRefFunc(idx))
-    },
+      nibble.return(LiteralRef(ref, idx))
+    })
   ])
 }
 
@@ -304,7 +343,7 @@ const reports_dir = "reports/"
 pub fn main() {
   let assert Ok(_) = simplifile.clear_directory(reports_dir)
   let assert Ok(files) = simplifile.get_files(testsuite_dir)
-  let report =
+  let results =
     files
     |> list.filter(string.ends_with(_, ".wast"))
     |> list.map(fn(name) {
@@ -322,6 +361,9 @@ pub fn main() {
       }
       #(name, res)
     })
+
+  let report =
+    results
     |> list.map(fn(outcome) {
       let #(name, outcome) = outcome
       case outcome {
@@ -330,10 +372,21 @@ pub fn main() {
       }
     })
     |> string.join("\n")
+
+  let pass_fail = result.partition(list.map(results, pair.second))
+  let pass = list.length(pass_fail.0)
+  let fail = list.length(pass_fail.1)
+
   let assert Ok(_) =
     simplifile.write(
       reports_dir <> "index.html",
-      "<html><ol>" <> report <> "</ol></html>",
+      "<html><p>Parsed: "
+        <> int.to_string(pass)
+        <> "; Error: "
+        <> int.to_string(fail)
+        <> "</p><ol>"
+        <> report
+        <> "</ol></html>",
     )
   Nil
 }
@@ -512,7 +565,7 @@ fn run_test_case(ctx, test_case) {
     AssertReturn(line:, invoke:, expect:) -> {
       case
         call_function(ctx.instance, invoke),
-        list.try_map(expect, literal_to_wasmex_num)
+        list.try_map(expect, expectation_to_wasmex_num)
       {
         Ok(actual), Ok(expect) -> {
           case expect == actual {
@@ -561,6 +614,15 @@ fn call_function(module: Option(process.Pid), invoke: Invoke) {
   use args <- result.try(list.try_map(invoke.args, literal_to_wasmex_num))
 
   wasmex.call_function(instance, invoke.name, args, 5)
+}
+
+fn expectation_to_wasmex_num(
+  arg: Expectation,
+) -> Result(wasmex.Number, String) {
+  case arg {
+    Literal(lit) -> literal_to_wasmex_num(lit)
+    _ -> Error("Unable to convert to number: " <> string.inspect(arg))
+  }
 }
 
 fn literal_to_wasmex_num(arg: Literal) -> Result(wasmex.Number, String) {
