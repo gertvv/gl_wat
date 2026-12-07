@@ -1880,6 +1880,7 @@ fn sub_type_parser() -> nibble.Parser(
       ))
       use super <- nibble.do(nibble.many(index_parser()))
       use def <- nibble.do(comp_type_parser())
+      use _ <- nibble.do(nibble.token(RParen))
       nibble.return(#(sub, super, def))
     },
     {
@@ -2720,7 +2721,7 @@ fn result_like_parser(name: String) {
   nibble.return(types)
 }
 
-fn id_parser() {
+pub fn id_parser() {
   use t <- nibble.do(nibble.any())
   case t {
     Id(id) -> nibble.return(id)

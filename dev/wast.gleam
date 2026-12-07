@@ -166,6 +166,7 @@ fn binary_module_parser() {
 fn module_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("module")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
+  use _id <- nibble.do(w.id_parser() |> nibble.optional())
   use module <- nibble.do(w.module_parser())
   use _ <- nibble.do(nibble.token(w.RParen))
   nibble.return(Module(line, module))
@@ -317,6 +318,11 @@ type TestContext {
   )
 }
 
+type TestFileError(a) {
+  LexerError(lexer.Error)
+  ParseError(List(nibble.DeadEnd(w.Token, a)))
+}
+
 fn new_test_context() {
   let assert Ok(store) = wasmex.new_store()
   let assert Ok(spectest) =
@@ -357,7 +363,7 @@ pub fn main() {
       let res = run_wast_file(name)
       case res {
         Ok(_) -> Nil
-        Error(e) -> io.println(e)
+        Error(e) -> io.println(describe_error(e))
       }
       #(name, res)
     })
@@ -368,7 +374,7 @@ pub fn main() {
       let #(name, outcome) = outcome
       case outcome {
         Ok(_) -> "<li><a href='" <> name <> ".html'>" <> name <> "</a></li>"
-        Error(e) -> "<li>💥 " <> name <> ": " <> e <> "</li>"
+        Error(e) -> "<li>💥 " <> name <> ": " <> describe_error(e) <> "</li>"
       }
     })
     |> string.join("\n")
@@ -391,9 +397,39 @@ pub fn main() {
   Nil
 }
 
+fn describe_error(e: TestFileError(a)) -> String {
+  case e {
+    LexerError(lexer.NoMatchFound(row:, col:, lexeme:)) ->
+      "Lexer@"
+      <> int.to_string(row)
+      <> ":"
+      <> int.to_string(col)
+      <> ": "
+      <> string.inspect(ellipsize(lexeme, 20))
+    ParseError(e) ->
+      string.inspect(
+        list.chunk(e, fn(e) { e.pos })
+        |> list.map(fn(es) {
+          case es {
+            [] -> panic
+            [e, ..] -> #(e.pos, list.map(es, fn(e) { e.problem }))
+          }
+        }),
+      )
+  }
+}
+
+fn ellipsize(lexeme: String, max_len: Int) -> String {
+  let short = string.slice(lexeme, 0, max_len)
+  case short != lexeme {
+    True -> short <> "…"
+    False -> short
+  }
+}
+
 const html_head = "<head>" <> "<style>.pass { display: none; }</style></head>"
 
-fn run_wast_file(test_name) -> Result(Nil, String) {
+fn run_wast_file(test_name) -> Result(Nil, TestFileError(a)) {
   io.println("")
   io.println(string.repeat("=", 80))
   io.println("")
@@ -401,11 +437,11 @@ fn run_wast_file(test_name) -> Result(Nil, String) {
   io.println("")
   let assert Ok(src) = simplifile.read(testsuite_dir <> test_name <> ".wast")
   use tokens <- result.try(
-    lexer.run(src, w.lexer()) |> result.map_error(string.inspect),
+    lexer.run(src, w.lexer()) |> result.map_error(LexerError),
   )
   let tokens = w.simplify(tokens)
   use test_cases <- result.try(
-    nibble.run(tokens, wast_parser()) |> result.map_error(string.inspect),
+    nibble.run(tokens, wast_parser()) |> result.map_error(ParseError),
   )
   let res = run_tests(test_cases)
   io.println("")
