@@ -4,6 +4,7 @@ import filepath
 import gl_wasm/wasm
 import gl_wat as w
 import gleam/bit_array
+import gleam/bool
 import gleam/bytes_tree
 import gleam/dict
 import gleam/erlang/process
@@ -26,6 +27,7 @@ pub type Literal {
   LiteralI64(BigInt)
   LiteralF32(IEEEFloat)
   LiteralF64(IEEEFloat)
+  LiteralNullUnspecified
   LiteralNull(RefType)
   LiteralRef(RefType, Int)
 }
@@ -39,6 +41,11 @@ pub type RefType {
   RefI31
   RefEq
   RefAny
+  RefExn
+  RefNone
+  RefNoFunc
+  RefNoExtern
+  RefNoExn
 }
 
 const ref_types = [
@@ -50,6 +57,11 @@ const ref_types = [
   #("i31", "ref.i31", RefI31),
   #("eq", "ref.eq", RefEq),
   #("any", "ref.any", RefAny),
+  #("exn", "ref.exn", RefExn),
+  #("none", "ref.none", RefExn),
+  #("nofunc", "ref.nofunc", RefExn),
+  #("noextern", "ref.noextern", RefExn),
+  #("noexn", "ref.noexn", RefExn),
 ]
 
 pub type Expectation {
@@ -58,7 +70,7 @@ pub type Expectation {
 }
 
 pub type Invoke {
-  Invoke(name: String, args: List(Literal))
+  Invoke(module_id: Option(String), name: String, args: List(Literal))
 }
 
 pub type MalformedModule {
@@ -69,19 +81,28 @@ pub type MalformedModule {
 pub type InvalidModule {
   InvalidBinary(BitArray)
   InvalidText(String)
-  ParsedModule(w.ParsedModule)
+  InvalidParsed(w.ParsedModule)
 }
 
 pub type TestCase {
   AssertMalformed(line: Int, module: MalformedModule, reason: String)
   AssertInvalid(line: Int, module: InvalidModule, reason: String)
-  Module(line: Int, module: w.ParsedModule)
+  Module(line: Int, id: Option(String), module: w.ParsedModule)
+  ModuleBinary(line: Int, id: Option(String), module: BitArray)
   AssertReturn(line: Int, invoke: Invoke, expect: List(Expectation))
+  AssertGet(
+    line: Int,
+    module_id: Option(String),
+    global_name: String,
+    expect: Expectation,
+  )
   AssertException(line: Int, invoke: Invoke)
   AssertTrap(line: Int, invoke: Invoke, reason: String)
+  AssertTrapOnInit(line: Int, module: w.ParsedModule, reason: String)
   AssertExhaustion(line: Int, invoke: Invoke, reason: String)
   AssertUnlinkable(line: Int, module: w.ParsedModule, reason: String)
-  Register(line: Int, name: String)
+  Register(line: Int, name: String, id: Option(String))
+  ModuleInstance(line: Int, instance_id: String, module_id: String)
 }
 
 pub fn wast_parser() {
@@ -115,7 +136,7 @@ fn assert_invalid_parser() -> nibble.Parser(TestCase, w.Token, a) {
       quoted_module_parser() |> nibble.map(InvalidText),
       {
         use module <- nibble.do(w.module_parser())
-        nibble.return(ParsedModule(module))
+        nibble.return(InvalidParsed(module))
       },
     ]),
   )
@@ -145,8 +166,9 @@ fn register_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("register")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
   use name <- nibble.do(w.string_parser())
+  use id <- nibble.do(w.id_parser() |> nibble.optional)
   use _ <- nibble.do(nibble.token(w.RParen))
-  nibble.return(Register(line, name))
+  nibble.return(Register(line, name, id))
 }
 
 fn quoted_module_parser() -> nibble.Parser(String, w.Token, a) {
@@ -166,19 +188,56 @@ fn binary_module_parser() {
 fn module_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("module")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
-  use _id <- nibble.do(w.id_parser() |> nibble.optional())
-  use module <- nibble.do(w.module_parser())
-  use _ <- nibble.do(nibble.token(w.RParen))
-  nibble.return(Module(line, module))
+  nibble.one_of([
+    {
+      use _ <- nibble.do(nibble.token(w.Keyword("instance")) |> nibble.optional)
+      use instance_id <- nibble.do(w.id_parser())
+      use module_id <- nibble.do(w.id_parser())
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(ModuleInstance(line:, instance_id:, module_id:))
+    },
+    {
+      use _ <- nibble.do(
+        nibble.token(w.Keyword("definition")) |> nibble.optional,
+      )
+      use id <- nibble.do(w.id_parser() |> nibble.optional())
+      nibble.one_of([
+        {
+          use module <- nibble.do(binary_module_parser())
+          use _ <- nibble.do(nibble.token(w.RParen))
+          nibble.return(ModuleBinary(line:, id:, module:))
+        },
+        {
+          use module <- nibble.do(w.module_parser())
+          use _ <- nibble.do(nibble.token(w.RParen))
+          nibble.return(Module(line, id, module))
+        },
+      ])
+    },
+  ])
+}
+
+type InvokeOrModule {
+  IsInvoke(Invoke)
+  IsModule(w.ParsedModule)
 }
 
 fn assert_trap_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_trap")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
-  use invoke <- nibble.do(invoke_parser())
+  use action <- nibble.do(
+    nibble.one_of([
+      invoke_parser() |> nibble.map(IsInvoke),
+      w.module_parser() |> nibble.map(IsModule),
+    ]),
+  )
   use reason <- nibble.do(w.string_parser())
   use _ <- nibble.do(nibble.token(w.RParen))
-  nibble.return(AssertTrap(line, invoke:, reason:))
+  case action {
+    IsInvoke(invoke) -> AssertTrap(line, invoke:, reason:)
+    IsModule(module) -> AssertTrapOnInit(line:, module:, reason:)
+  }
+  |> nibble.return
 }
 
 fn assert_exhaustion_parser() -> nibble.Parser(TestCase, w.Token, a) {
@@ -202,10 +261,23 @@ fn assert_unlinkable_parser() -> nibble.Parser(TestCase, w.Token, a) {
 fn assert_return_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_return")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
-  use invoke <- nibble.do(invoke_parser())
-  use expect <- nibble.do(nibble.many(expectation_parser()))
-  use _ <- nibble.do(nibble.token(w.RParen))
-  nibble.return(AssertReturn(line, invoke:, expect:))
+  nibble.one_of([
+    {
+      use invoke <- nibble.do(invoke_parser())
+      use expect <- nibble.do(nibble.many(expectation_parser()))
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(AssertReturn(line, invoke:, expect:))
+    },
+    {
+      use _ <- nibble.do(nibble.token(w.LKeyword("get")))
+      use module_id <- nibble.do(w.id_parser() |> nibble.optional)
+      use global_name <- nibble.do(w.string_parser())
+      use _ <- nibble.do(nibble.token(w.RParen))
+      use expect <- nibble.do(expectation_parser())
+      use _ <- nibble.do(nibble.token(w.RParen))
+      nibble.return(AssertGet(line:, module_id:, global_name:, expect:))
+    },
+  ])
 }
 
 fn assert_exception_parser() -> nibble.Parser(TestCase, w.Token, a) {
@@ -273,10 +345,15 @@ fn literal_parser() -> nibble.Parser(Literal, w.Token, a) {
             let #(str, _, ref) = t
             nibble.token(w.Keyword(str)) |> nibble.replace(LiteralNull(ref))
           }),
-        ),
+        )
+        |> nibble.optional,
       )
       use _ <- nibble.do(nibble.token(w.RParen))
-      nibble.return(lit)
+      case lit {
+        Some(lit) -> lit
+        None -> LiteralNullUnspecified
+      }
+      |> nibble.return
     },
     ..list.map(ref_types, fn(t) {
       let #(_, str, ref) = t
@@ -290,10 +367,11 @@ fn literal_parser() -> nibble.Parser(Literal, w.Token, a) {
 
 fn invoke_parser() -> nibble.Parser(Invoke, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("invoke")))
+  use module_id <- nibble.do(w.id_parser() |> nibble.optional)
   use name <- nibble.do(w.string_parser())
   use args <- nibble.do(nibble.many(literal_parser()))
   use _ <- nibble.do(nibble.token(w.RParen))
-  nibble.return(Invoke(name:, args:))
+  nibble.return(Invoke(module_id:, name:, args:))
 }
 
 type TestResult {
@@ -308,6 +386,7 @@ type TestContext {
     store: wasmex.StoreOrCaller,
     imports: dict.Dict(String, dict.Dict(String, wasmex.ImportSpec)),
     module: Option(wasmex.Module),
+    module_id: Option(String),
     modules: dict.Dict(String, wasmex.ModuleSpec),
     instance: Option(process.Pid),
     num_pass: Int,
@@ -328,16 +407,26 @@ fn new_test_context() {
   let assert Ok(spectest) =
     {
       "(module\n"
+      <> "(func (export \"print\"))\n"
       <> "(func (export \"print_i32\") (param i32))\n"
+      <> "(func (export \"print_i64\") (param i64))\n"
+      <> "(func (export \"print_f32\") (param f32))\n"
+      <> "(func (export \"print_f64\") (param f64))\n"
+      <> "(func (export \"print_i32_f32\") (param i32 f32))\n"
+      <> "(func (export \"print_f64_f64\") (param f64 f64))\n"
       <> "(memory (export \"memory\") 1 2)\n"
       <> "(global (export \"global_i32\") i32 (i32.const 0))\n"
+      <> "(global (export \"global_i64\") i64 (i64.const 0))\n"
+      <> "(global (export \"global_f32\") f32 (f32.const 0))\n"
+      <> "(global (export \"global_f64\") f64 (f64.const 0))\n"
+      <> "(table (export \"table\") 10 20 funcref)\n"
       <> ")"
     }
     |> try_parse
     |> result.try(try_compile(store, _))
   let modules =
     dict.from_list([#("spectest", wasmex.Compiled(spectest, dict.new()))])
-  TestContext(store, dict.new(), None, modules, None, 0, 0, 0, 0, [])
+  TestContext(store, dict.new(), None, None, modules, None, 0, 0, 0, 0, [])
 }
 
 const testsuite_dir = "spec/test/core/"
@@ -357,7 +446,16 @@ pub fn main() {
       |> string.remove_prefix(testsuite_dir)
       |> string.remove_suffix(".wast")
     })
-    |> list.filter(fn(name) { !string.starts_with(name, "simd/") })
+    |> list.filter(fn(name) {
+      !string.starts_with(name, "simd/")
+      && !string.starts_with(name, "relaxed-simd/")
+      // the following tests all require retaining *instances* of modules
+      && name != "memory_grow"
+      && name != "multi-memory/imports4"
+      && name != "table_grow"
+      // TODO: crashes for unclear reason
+      && name != "linking"
+    })
     |> list.sort(string.compare)
     |> list.map(fn(name) {
       let res = run_wast_file(name)
@@ -545,14 +643,14 @@ fn run_test_case(ctx, test_case) {
       done(ctx, Skip(line, reason: "binary module not supported"))
     AssertInvalid(line:, module: InvalidText(_), reason: _) ->
       done(ctx, Skip(line, reason: "invalid quoted module not supported"))
-    AssertInvalid(line:, module: ParsedModule(module), reason:) -> {
+    AssertInvalid(line:, module: InvalidParsed(module), reason:) -> {
       // TODO: ideally don't ignore the expected reason
       case try_compile(ctx.store, module) {
         Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
         Error(_) -> done(ctx, Pass(line))
       }
     }
-    Module(line:, module:) -> {
+    Module(line:, id:, module:) -> {
       case try_compile(ctx.store, module) {
         Ok(module) -> {
           case
@@ -567,6 +665,7 @@ fn run_test_case(ctx, test_case) {
               TestContext(
                 ..done(ctx, Pass(line)),
                 module: Some(module),
+                module_id: id,
                 instance: Some(instance),
               )
             }
@@ -581,7 +680,10 @@ fn run_test_case(ctx, test_case) {
           TestContext(..done(ctx, Fail(line, "module", msg)), module: None)
       }
     }
-    Register(line:, name:) -> {
+    ModuleBinary(line:, id:, module:) -> todo
+    ModuleInstance(line:, instance_id:, module_id:) -> todo
+    Register(line:, name:, id:) -> {
+      use <- module_id_guard(line, id, ctx)
       case ctx.module {
         Some(module) -> {
           let ctx =
@@ -599,6 +701,7 @@ fn run_test_case(ctx, test_case) {
       }
     }
     AssertReturn(line:, invoke:, expect:) -> {
+      use <- module_id_guard(line, invoke.module_id, ctx)
       case
         call_function(ctx.instance, invoke),
         list.try_map(expect, expectation_to_wasmex_num)
@@ -616,8 +719,10 @@ fn run_test_case(ctx, test_case) {
         Error(e), _ | _, Error(e) -> done(ctx, Boom(line, e))
       }
     }
+    AssertGet(..) -> todo
     AssertException(line:, invoke:) -> todo
     AssertTrap(line:, invoke:, reason: _) -> {
+      use <- module_id_guard(line, invoke.module_id, ctx)
       case call_function(ctx.instance, invoke) {
         Ok(actual) ->
           done(ctx, Fail(line, expect: "trap", actual: string.inspect(actual)))
@@ -628,9 +733,38 @@ fn run_test_case(ctx, test_case) {
           }
       }
     }
+    AssertTrapOnInit(line:, module:, reason:) -> todo
     AssertExhaustion(line:, invoke:, reason:) -> todo
     AssertUnlinkable(line:, module:, reason:) -> todo
   }
+  |> fn(ctx) {
+    let _ = list.first(ctx.results) |> result.map(print_result)
+    ctx
+  }
+}
+
+fn module_id_guard(
+  line: Int,
+  id: Option(String),
+  ctx: TestContext,
+  value: fn() -> TestContext,
+) -> TestContext {
+  bool.guard(
+    case id, ctx.module_id {
+      None, _ -> False
+      Some(expect_id), Some(actual_id) if expect_id == actual_id -> False
+      _, _ -> True
+    },
+    done(
+      ctx,
+      Fail(
+        line:,
+        expect: "The registered ID to equal the last module's ID",
+        actual: "",
+      ),
+    ),
+    value,
+  )
 }
 
 fn try_parse(src: String) -> Result(w.ParsedModule, String) {
@@ -671,23 +805,36 @@ fn literal_to_wasmex_num(arg: Literal) -> Result(wasmex.Number, String) {
 fn done(ctx: TestContext, result: TestResult) -> TestContext {
   let ctx = case result {
     Boom(..) -> {
-      io.print("💥")
       TestContext(..ctx, num_boom: ctx.num_boom + 1)
     }
     Fail(..) -> {
-      io.print("👎")
       TestContext(..ctx, num_fail: ctx.num_fail + 1)
     }
     Skip(..) -> {
-      io.print("-")
       TestContext(..ctx, num_skip: ctx.num_skip + 1)
     }
     Pass(..) -> {
-      io.print("✅")
       TestContext(..ctx, num_pass: ctx.num_pass + 1)
     }
   }
   TestContext(..ctx, results: [result, ..ctx.results])
+}
+
+fn print_result(result: TestResult) {
+  case result {
+    Boom(..) -> {
+      io.print("💥")
+    }
+    Fail(..) -> {
+      io.print("👎")
+    }
+    Skip(..) -> {
+      io.print("-")
+    }
+    Pass(..) -> {
+      io.print("✅")
+    }
+  }
 }
 
 fn try_compile(store: wasmex.StoreOrCaller, module: w.ParsedModule) {

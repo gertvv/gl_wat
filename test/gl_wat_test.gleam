@@ -129,6 +129,11 @@ pub fn str_lexer_test() {
   assert_lex_self_as(l, "\"Hello\\\\World\"", w.String)
   assert_lex_self_as(l, "\"\\u{0x7F_A2}\"", w.String)
   assert_lex_self_as(l, "\"\\5c\\00\"", w.String)
+  assert_lex_self_as(
+    l,
+    "\"(func) (import \\\"\\\" \\\"\\\" (func))\"",
+    w.String,
+  )
 }
 
 pub fn id_lexer_test() {
