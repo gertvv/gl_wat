@@ -34,6 +34,11 @@ const hexnum = "[0-9A-Fa-f](_?[0-9A-Fa-f])*"
 
 const decnum = "[0-9](_?[0-9])*"
 
+pub type Mode {
+  Normal
+  BlockComment(depth: Int)
+}
+
 pub fn lexer() {
   let assert Ok(int_re) =
     regexp.from_string("^[+-]?((0x" <> hexnum <> ")|(" <> decnum <> "))$")
@@ -64,24 +69,71 @@ pub fn lexer() {
   let assert Ok(id_re) = regexp.from_string("^[$]" <> idchar <> "+$")
   let assert Ok(name_id_re) = regexp.from_string("^[$]" <> strpat <> "$")
 
-  lexer.simple([
-    separated_token(id_re, Id),
-    separated_token(name_id_re, Id),
-    separated_token(int_re, Integer),
-    separated_token(decfloat_re, Float),
-    separated_token(hexfloat_re, Float),
-    // TODO: worry about overlap between inf/nan and keywords?
-    separated_token(nanfloat_re, Float),
-    separated_token(keyword_re, Keyword),
-    separated_token(str_re, String),
-    lexer.token("(", LParen),
-    lexer.token(")", RParen),
-    lexer.comment(";;", fn(_) { Nil }) |> lexer.ignore(),
-    // TODO: block comments
-    // TODO: annotations
-    // TODO: the spec's definition of whitespace
-    lexer.whitespace(Nil) |> lexer.ignore(),
-  ])
+  lexer.advanced(fn(mode) {
+    case mode {
+      Normal -> [
+        separated_token(id_re, Id),
+        separated_token(name_id_re, Id),
+        separated_token(int_re, Integer),
+        separated_token(decfloat_re, Float),
+        separated_token(hexfloat_re, Float),
+        // TODO: worry about overlap between inf/nan and keywords?
+        separated_token(nanfloat_re, Float),
+        separated_token(keyword_re, Keyword),
+        separated_token(str_re, String),
+        lexer.symbol("(", "[^;]", LParen),
+        lexer.token(")", RParen),
+        lexer.comment(";;", fn(_) { Nil }) |> lexer.ignore(),
+        lexer.custom(block_comment_start_lexer),
+        // TODO: annotations
+        // TODO: the spec's definition of whitespace
+        lexer.whitespace(Nil) |> lexer.ignore(),
+      ]
+      BlockComment(depth:) -> [
+        lexer.custom(block_comment_start_lexer),
+        lexer.custom(block_comment_end_lexer),
+        lexer.drop(drop_block_comment_content),
+      ]
+    }
+  })
+}
+
+fn block_comment_start_lexer(
+  mode: Mode,
+  lexeme: String,
+  _lookahead: String,
+) -> lexer.Match(Token, Mode) {
+  case lexeme {
+    "(;" ->
+      case mode {
+        Normal -> lexer.Drop(BlockComment(depth: 1))
+        BlockComment(depth:) -> lexer.Drop(BlockComment(depth: depth + 1))
+      }
+    _ -> lexer.NoMatch
+  }
+}
+
+fn block_comment_end_lexer(
+  mode: Mode,
+  lexeme: String,
+  _lookahead: String,
+) -> lexer.Match(Token, Mode) {
+  case lexeme {
+    ";)" ->
+      case mode {
+        BlockComment(depth:) if depth > 1 ->
+          lexer.Drop(BlockComment(depth: depth - 1))
+        _ -> lexer.Drop(Normal)
+      }
+    _ -> lexer.NoMatch
+  }
+}
+
+fn drop_block_comment_content(lexeme: String, lookahead: String) -> Bool {
+  case lexeme, lookahead {
+    ";", ")" | "(", ";" -> False
+    _, _ -> True
+  }
 }
 
 /// Parse a WebAssembly Text float representation
@@ -255,6 +307,7 @@ fn is_separator(lookahead: String) {
   || lookahead == ")"
   || lookahead == "\n"
   || lookahead == "\r"
+  || lookahead == ";"
 }
 
 fn separated_token(

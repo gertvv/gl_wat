@@ -535,7 +535,7 @@ fn run_wast_file(test_name) -> Result(Nil, TestFileError(a)) {
   io.println("")
   let assert Ok(src) = simplifile.read(testsuite_dir <> test_name <> ".wast")
   use tokens <- result.try(
-    lexer.run(src, w.lexer()) |> result.map_error(LexerError),
+    lexer.run_advanced(src, w.Normal, w.lexer()) |> result.map_error(LexerError),
   )
   let tokens = w.simplify(tokens)
   use test_cases <- result.try(
@@ -769,7 +769,8 @@ fn module_id_guard(
 
 fn try_parse(src: String) -> Result(w.ParsedModule, String) {
   use tokens <- result.try(
-    lexer.run(src, w.lexer()) |> result.map_error(string.inspect),
+    lexer.run_advanced(src, w.Normal, w.lexer())
+    |> result.map_error(string.inspect),
   )
   let tokens = w.simplify(tokens)
   nibble.run(tokens, w.module_parser()) |> result.map_error(string.inspect)

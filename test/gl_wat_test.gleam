@@ -16,8 +16,7 @@ pub fn main() {
 }
 
 pub fn basic_lexer_test() {
-  let assert Ok(tokens) =
-    lexer.run("(module (func $0 (result i32) (i32.const 0xA)))", w.lexer())
+  let assert Ok(tokens) = lex("(module (func $0 (result i32) (i32.const 0xA)))")
   let tokens = list.map(tokens, fn(token) { token.value })
   assert tokens
     == [
@@ -40,27 +39,26 @@ pub fn basic_lexer_test() {
 }
 
 pub fn lex_invalid_concat_test() {
-  let assert Error(_) = lexer.run("0$x", w.lexer())
+  let assert Error(_) = lex("0$x")
 }
 
 pub fn int_lexer_test() {
   let valid_ints = "-12 +1_000 -1_2_3 12_345 +0x1F -0x1e 0xaaa_bbbb"
-  let assert Ok(res) = lexer.run(valid_ints, w.lexer())
+  let assert Ok(res) = lex(valid_ints)
   let expected = string.split(valid_ints, " ") |> list.map(w.Integer)
   let actual = list.map(res, fn(token) { token.value })
   assert actual == expected
 }
 
 pub fn float_lexer_test() {
-  let l = w.lexer()
   let valid_floats =
     "0.0 1_000.000_1 3. 4e-7 0xf.0e -0xAAA_BBBp-3 +inf -nan nan:0x1F"
-  let assert Ok(res) = lexer.run(valid_floats, l)
+  let assert Ok(res) = lex(valid_floats)
   let expected = string.split(valid_floats, " ") |> list.map(w.Float)
   let actual = list.map(res, fn(token) { token.value })
   assert expected == actual
-  let assert Error(_) = lexer.run("0x0.eP", l)
-  let assert Error(_) = lexer.run(".3e3", l)
+  let assert Error(_) = lex("0x0.eP")
+  let assert Error(_) = lex(".3e3")
 }
 
 pub fn parse_hexfloat_test() {
@@ -120,36 +118,38 @@ pub fn parse_decfloat_test() {
 }
 
 pub fn str_lexer_test() {
-  let l = w.lexer()
-  assert_lex_self_as(l, "\"Hello, World!\"", w.String)
-  let assert Error(_) = lexer.run("\"Hello", l)
-  let assert Error(_) = lexer.run("\"Hello\t\"", l)
-  assert_lex_self_as(l, "\"Hello\\tWorld\"", w.String)
-  assert_lex_self_as(l, "\"Hello\\\"World\"", w.String)
-  assert_lex_self_as(l, "\"Hello\\\\World\"", w.String)
-  assert_lex_self_as(l, "\"\\u{0x7F_A2}\"", w.String)
-  assert_lex_self_as(l, "\"\\5c\\00\"", w.String)
-  assert_lex_self_as(
-    l,
-    "\"(func) (import \\\"\\\" \\\"\\\" (func))\"",
-    w.String,
-  )
+  assert_lex_self_as("\"Hello, World!\"", w.String)
+  let assert Error(_) = lex("\"Hello")
+  let assert Error(_) = lex("\"Hello\t\"")
+  assert_lex_self_as("\"Hello\\tWorld\"", w.String)
+  assert_lex_self_as("\"Hello\\\"World\"", w.String)
+  assert_lex_self_as("\"Hello\\\\World\"", w.String)
+  assert_lex_self_as("\"\\u{0x7F_A2}\"", w.String)
+  assert_lex_self_as("\"\\5c\\00\"", w.String)
+  assert_lex_self_as("\"(func) (import \\\"\\\" \\\"\\\" (func))\"", w.String)
 }
 
 pub fn id_lexer_test() {
-  let l = w.lexer()
-  assert_lex_self_as(l, "$id", w.Id)
-  assert_lex_self_as(l, "$info+test@example.com", w.Id)
-  assert_lex_self_as(l, "$a/b#c\\d|c^$", w.Id)
-  assert_lex_self_as(l, "$\"\"", w.Id)
-  assert_lex_self_as(l, "$\"\\u{0x263a}\"", w.Id)
+  assert_lex_self_as("$id", w.Id)
+  assert_lex_self_as("$info+test@example.com", w.Id)
+  assert_lex_self_as("$a/b#c\\d|c^$", w.Id)
+  assert_lex_self_as("$\"\"", w.Id)
+  assert_lex_self_as("$\"\\u{0x263a}\"", w.Id)
 }
 
 pub fn comment_lexer_test() {
-  let assert Ok(tokens) =
-    lexer.run("\"test\"  ;; some \"other\" (thing)\n", w.lexer())
+  let assert Ok(tokens) = lex("\"test\"  ;; some \"other\" (thing)\n$0")
   let tokens = list.map(tokens, fn(token) { token.value })
-  assert tokens == [w.String("\"test\"")]
+  assert tokens == [w.String("\"test\""), w.Id("$0")]
+}
+
+pub fn block_comment_lexer_test() {
+  let assert Ok(tokens) = lex("\"test\"  (; some \"other\" (thing);)$0")
+  let tokens = list.map(tokens, fn(token) { token.value })
+  assert tokens == [w.String("\"test\""), w.Id("$0")]
+  let assert Ok(tokens) = lex("$a (; (; $b ;) ;) $c")
+  let tokens = list.map(tokens, fn(token) { token.value })
+  assert tokens == [w.Id("$a"), w.Id("$c")]
 }
 
 pub fn parse_func_empty_test() {
@@ -998,8 +998,8 @@ pub fn module_tag_exports_test() {
     ]
 }
 
-fn assert_lex_self_as(l, input, fun) {
-  let assert Ok([token]) = lexer.run(input, l)
+fn assert_lex_self_as(input, fun) {
+  let assert Ok([token]) = lex(input)
   assert token.lexeme == input
   assert token.value == fun(input)
 }
@@ -1013,7 +1013,7 @@ fn errors_include(res: Result(r, List(nibble.DeadEnd(a, b))), str) {
 }
 
 fn parse_func(str) {
-  let assert Ok(tokens) = lexer.run(str, w.lexer())
+  let assert Ok(tokens) = lex(str)
   let tokens = w.simplify(tokens)
   nibble.run(tokens, w.only_module_parser())
   |> result.map(fn(p) { p.module })
@@ -1037,14 +1037,18 @@ fn parse_func(str) {
 }
 
 fn parse_module(str: String) {
-  let assert Ok(tokens) = lexer.run(str, w.lexer())
+  let assert Ok(tokens) = lex(str)
   let tokens = w.simplify(tokens)
   nibble.run(tokens, w.only_module_parser()) |> result.map(fn(p) { p.module })
 }
 
 fn parse_and_resolve_module(src: String) {
-  let assert Ok(tokens) = lexer.run(src, w.lexer()) |> result.map(w.simplify)
+  let assert Ok(tokens) = lex(src) |> result.map(w.simplify)
   let assert Ok(w.ParsedModule(mod, ctx)) =
     nibble.run(tokens, w.only_module_parser())
   w.resolve_indices(mod, ctx)
+}
+
+fn lex(str: String) {
+  lexer.run_advanced(str, w.Normal, w.lexer())
 }

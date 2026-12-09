@@ -23,7 +23,8 @@ fn compile() {
     "(func (export \"add\") (param i32 i32) (result i32) "
     <> "(i32.add (local.get 0) (local.get 1)))"
   // produce tokens for the parser
-  let assert Ok(tokens) = lexer.run(src, w.lexer()) |> result.map(w.simplify)
+  let assert Ok(tokens) =
+    lexer.run_advanced(src, w.Normal, w.lexer()) |> result.map(w.simplify)
   // run the parser itself
   let assert Ok(w.ParsedModule(mod, ctx)) =
     nibble.run(tokens, w.module_parser())
