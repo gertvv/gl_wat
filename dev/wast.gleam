@@ -2,6 +2,7 @@ import bigi.{type BigInt}
 import exception
 import filepath
 import gl_wasm/wasm
+import gl_wat
 import gl_wat as w
 import gleam/bit_array
 import gleam/bool
@@ -15,7 +16,6 @@ import gleam/option.{type Option, None, Some}
 import gleam/pair
 import gleam/result
 import gleam/string
-import ieee_float.{type IEEEFloat}
 import nibble
 import nibble/lexer
 import simplifile
@@ -25,8 +25,8 @@ import wat_to_wasm
 pub type Literal {
   LiteralI32(Int)
   LiteralI64(BigInt)
-  LiteralF32(IEEEFloat)
-  LiteralF64(IEEEFloat)
+  LiteralF32(gl_wat.FullFloat)
+  LiteralF64(gl_wat.FullFloat)
   LiteralNullUnspecified
   LiteralNull(RefType)
   LiteralRef(RefType, Int)
@@ -67,6 +67,10 @@ const ref_types = [
 pub type Expectation {
   Literal(Literal)
   TypeExpectation(RefType)
+  ExpectF32CanonicalNaN
+  ExpectF32ArithmeticNaN
+  ExpectF64CanonicalNaN
+  ExpectF64ArithmeticNaN
 }
 
 pub type Invoke {
@@ -294,7 +298,15 @@ fn invoke_as_assert_parser() {
   nibble.return(AssertReturn(line, invoke:, expect: []))
 }
 
-fn expectation_parser() {
+fn literal_parser() -> nibble.Parser(Literal, w.Token, a) {
+  use exp <- nibble.do(expectation_parser())
+  case exp {
+    Literal(l) -> nibble.return(l)
+    _ -> nibble.fail("Expected a literal value")
+  }
+}
+
+fn expectation_parser() -> nibble.Parser(Expectation, w.Token, a) {
   nibble.one_of(
     list.map(ref_types, fn(t) {
       let #(_, str, ref) = t
@@ -307,62 +319,75 @@ fn expectation_parser() {
         None -> TypeExpectation(ref)
       })
     })
-    |> list.append([literal_parser() |> nibble.map(Literal)]),
-  )
-}
-
-fn literal_parser() -> nibble.Parser(Literal, w.Token, a) {
-  nibble.one_of([
-    {
-      use _ <- nibble.do(nibble.token(w.LKeyword("i32.const")))
-      use val <- nibble.do(w.int32_parser())
-      use _ <- nibble.do(nibble.token(w.RParen))
-      nibble.return(LiteralI32(val))
-    },
-    {
-      use _ <- nibble.do(nibble.token(w.LKeyword("i64.const")))
-      use val <- nibble.do(w.int64_parser())
-      use _ <- nibble.do(nibble.token(w.RParen))
-      nibble.return(LiteralI64(val))
-    },
-    {
-      use _ <- nibble.do(nibble.token(w.LKeyword("f32.const")))
-      use val <- nibble.do(w.float_parser())
-      use _ <- nibble.do(nibble.token(w.RParen))
-      nibble.return(LiteralF32(val))
-    },
-    {
-      use _ <- nibble.do(nibble.token(w.LKeyword("f64.const")))
-      use val <- nibble.do(w.float_parser())
-      use _ <- nibble.do(nibble.token(w.RParen))
-      nibble.return(LiteralF64(val))
-    },
-    {
-      use _ <- nibble.do(nibble.token(w.LKeyword("ref.null")))
-      use lit <- nibble.do(
-        nibble.one_of(
-          list.map(ref_types, fn(t) {
-            let #(str, _, ref) = t
-            nibble.token(w.Keyword(str)) |> nibble.replace(LiteralNull(ref))
-          }),
+    |> list.append([
+      {
+        use _ <- nibble.do(nibble.token(w.LKeyword("i32.const")))
+        use val <- nibble.do(w.int32_parser())
+        use _ <- nibble.do(nibble.token(w.RParen))
+        nibble.return(Literal(LiteralI32(val)))
+      },
+      {
+        use _ <- nibble.do(nibble.token(w.LKeyword("i64.const")))
+        use val <- nibble.do(w.int64_parser())
+        use _ <- nibble.do(nibble.token(w.RParen))
+        nibble.return(Literal(LiteralI64(val)))
+      },
+      {
+        use _ <- nibble.do(nibble.token(w.LKeyword("f32.const")))
+        use val <- nibble.do(
+          nibble.one_of([
+            nibble.token(w.Float("nan:canonical"))
+              |> nibble.replace(ExpectF32CanonicalNaN),
+            nibble.token(w.Float("nan:arithmetic"))
+              |> nibble.replace(ExpectF32ArithmeticNaN),
+            w.float_parser() |> nibble.map(LiteralF32) |> nibble.map(Literal),
+          ]),
         )
-        |> nibble.optional,
-      )
-      use _ <- nibble.do(nibble.token(w.RParen))
-      case lit {
-        Some(lit) -> lit
-        None -> LiteralNullUnspecified
-      }
-      |> nibble.return
-    },
-    ..list.map(ref_types, fn(t) {
-      let #(_, str, ref) = t
-      use _ <- nibble.do(nibble.token(w.LKeyword(str)))
-      use idx <- nibble.do(w.int32_parser())
-      use _ <- nibble.do(nibble.token(w.RParen))
-      nibble.return(LiteralRef(ref, idx))
-    })
-  ])
+        use _ <- nibble.do(nibble.token(w.RParen))
+        nibble.return(val)
+      },
+      {
+        use _ <- nibble.do(nibble.token(w.LKeyword("f64.const")))
+        use val <- nibble.do(
+          nibble.one_of([
+            nibble.token(w.Float("nan:canonical"))
+              |> nibble.replace(ExpectF64CanonicalNaN),
+            nibble.token(w.Float("nan:arithmetic"))
+              |> nibble.replace(ExpectF64ArithmeticNaN),
+            w.float_parser() |> nibble.map(LiteralF64) |> nibble.map(Literal),
+          ]),
+        )
+        use _ <- nibble.do(nibble.token(w.RParen))
+        nibble.return(val)
+      },
+      {
+        use _ <- nibble.do(nibble.token(w.LKeyword("ref.null")))
+        use lit <- nibble.do(
+          nibble.one_of(
+            list.map(ref_types, fn(t) {
+              let #(str, _, ref) = t
+              nibble.token(w.Keyword(str)) |> nibble.replace(LiteralNull(ref))
+            }),
+          )
+          |> nibble.optional,
+        )
+        use _ <- nibble.do(nibble.token(w.RParen))
+        case lit {
+          Some(lit) -> lit
+          None -> LiteralNullUnspecified
+        }
+        |> Literal
+        |> nibble.return
+      },
+      ..list.map(ref_types, fn(t) {
+        let #(_, str, ref) = t
+        use _ <- nibble.do(nibble.token(w.LKeyword(str)))
+        use idx <- nibble.do(w.int32_parser())
+        use _ <- nibble.do(nibble.token(w.RParen))
+        nibble.return(Literal(LiteralRef(ref, idx)))
+      })
+    ]),
+  )
 }
 
 fn invoke_parser() -> nibble.Parser(Invoke, w.Token, a) {

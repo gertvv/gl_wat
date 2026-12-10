@@ -2,6 +2,7 @@ import bigi.{type BigInt}
 import gleam/bit_array
 import gleam/bool
 import gleam/dict.{type Dict}
+import gleam/float
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -137,21 +138,45 @@ fn drop_block_comment_content(lexeme: String, lookahead: String) -> Bool {
 }
 
 /// Parse a WebAssembly Text float representation
-fn parse_float(str: String) -> Result(IEEEFloat, String) {
+fn parse_float(str: String) -> Result(FullFloat, String) {
   case str {
-    "+inf" | "inf" -> Ok(ieee_float.positive_infinity())
-    "-inf" -> Ok(ieee_float.negative_infinity())
-    "+nan" | "nan" -> Ok(ieee_float.nan())
-    "-nan" -> Error("Negative NaN not supported")
-    "+nan:" <> _val | "-nan:" <> _val | "nan:" <> _val ->
-      Error("Non-canonical NaN not supported")
+    "+inf" | "inf" -> Ok(Infinite(Positive))
+    "-inf" -> Ok(Infinite(Negative))
+    "+nan" | "nan" -> Ok(CanonNaN(Positive))
+    "-nan" -> Ok(CanonNaN(Negative))
+    "+nan:" <> val | "-nan:" <> val | "nan:" <> val -> {
+      use val <- result.map(
+        parse_int(val) |> result.replace_error("Invalid float: " <> str),
+      )
+      case str {
+        "-" <> _ -> NaN(Negative, val)
+        _ -> NaN(Positive, val)
+      }
+    }
     "+0x" <> _ | "0x" <> _ | "-0x" <> _ ->
       parse_hexfloat(string.replace(str, "_", ""))
     str -> parse_decfloat(string.replace(str, "_", ""))
   }
 }
 
-pub fn parse_decfloat(str: String) -> Result(IEEEFloat, String) {
+pub fn float_to_string(f: FullFloat) {
+  case f {
+    Finite(value:) -> float.to_string(value)
+    Infinite(sign:) -> sign_to_string(sign) <> "inf"
+    CanonNaN(sign:) -> sign_to_string(sign) <> "nan"
+    NaN(sign:, payload:) ->
+      sign_to_string(sign) <> "nan:0x" <> int.to_base16(payload)
+  }
+}
+
+fn sign_to_string(sign: Sign) -> String {
+  case sign {
+    Positive -> ""
+    Negative -> "-"
+  }
+}
+
+pub fn parse_decfloat(str: String) -> Result(FullFloat, String) {
   // ieee_float does not allow missing decimal point...
   let def = fn(str) {
     case str == "" {
@@ -163,14 +188,14 @@ pub fn parse_decfloat(str: String) -> Result(IEEEFloat, String) {
   let #(whole, frac) =
     string.split_once(mant, ".") |> result.unwrap(#(mant, "0"))
   let f = ieee_float.parse(def(whole) <> "." <> def(frac) <> "e" <> def(exp))
-  case ieee_float.is_nan(f) {
-    True -> Error("Invalid float value: " <> str)
-    False -> Ok(f)
+  case ieee_float.to_finite(f) {
+    Ok(val) -> Ok(Finite(val))
+    Error(Nil) -> Error("Invalid float: " <> str)
   }
 }
 
 /// Parse a C99-style hexadecimal float: `0x0.8b2 -> 2.0`.
-pub fn parse_hexfloat(str: String) -> Result(IEEEFloat, String) {
+pub fn parse_hexfloat(str: String) -> Result(FullFloat, String) {
   let err = fn() { "Invalid hexfloat: " <> str }
   // detect the sign (0 = positive, 1 = negative)
   use #(sign, hex) <- result.try(case str {
@@ -203,10 +228,12 @@ pub fn parse_hexfloat(str: String) -> Result(IEEEFloat, String) {
   let exp = exp - 4 * frac_digits
   let msb = msb(mant)
   // early return for zero
-  use <- bool.guard(
-    msb == -1,
-    Ok(ieee_float.from_bytes_64_be(<<sign:size(1), 0:size(63)>>)),
-  )
+  use <- bool.guard(msb == -1, {
+    let assert Ok(val) =
+      ieee_float.from_bytes_64_be(<<sign:size(1), 0:size(63)>>)
+      |> ieee_float.to_finite
+    Ok(Finite(val))
+  })
   // the actual exponent increases by the number of significant bits
   let exp = exp + msb
   use <- bool.guard(exp < -1074, Error("Too small: " <> str))
@@ -239,7 +266,10 @@ pub fn parse_hexfloat(str: String) -> Result(IEEEFloat, String) {
       mant
     }
   }
-  Ok(ieee_float.from_bytes_64_be(<<sign:size(1), exp:size(11), mant:bits>>))
+  let assert Ok(val) =
+    ieee_float.from_bytes_64_be(<<sign:size(1), exp:size(11), mant:bits>>)
+    |> ieee_float.to_finite
+  Ok(Finite(val))
 }
 
 /// Returns the index of the most significant bit, counted from the end
@@ -432,6 +462,21 @@ pub type Catch(i) {
   CatchAllRef(label_index: i)
 }
 
+pub type Sign {
+  Positive
+  Negative
+}
+
+pub type FullFloat {
+  Finite(value: Float)
+  Infinite(sign: Sign)
+  /// A canonical NaN value has a payload of 2^{signif(N)-1}
+  CanonNaN(sign: Sign)
+  /// The payload is stored in the mantissa bits.
+  /// An F32 allows 23 bits of payload, an F64 allows 52 bits.
+  NaN(sign: Sign, payload: Int)
+}
+
 pub type Instruction(i) {
   // Control instructions
   Unreachable
@@ -574,8 +619,8 @@ pub type Instruction(i) {
   // Numeric instructions
   I32Const(value: Int)
   I64Const(value: BigInt)
-  F32Const(value: IEEEFloat)
-  F64Const(value: IEEEFloat)
+  F32Const(value: FullFloat)
+  F64Const(value: FullFloat)
   I32EqZ
   I32Eq
   I32NE
@@ -2726,7 +2771,7 @@ fn int_parser() -> nibble.Parser(String, Token, a) {
   }
 }
 
-pub fn float_parser() -> nibble.Parser(IEEEFloat, Token, a) {
+pub fn float_parser() -> nibble.Parser(FullFloat, Token, a) {
   use t <- nibble.do(nibble.any())
   case t {
     Float(str) | Integer(str) ->

@@ -62,9 +62,7 @@ pub fn float_lexer_test() {
 }
 
 pub fn parse_hexfloat_test() {
-  let fstr = fn(str) {
-    w.parse_hexfloat(str) |> result.map(ieee_float.to_string)
-  }
+  let fstr = fn(str) { w.parse_hexfloat(str) |> result.map(w.float_to_string) }
   let assert Ok("1.0") = fstr("0x1p0")
   let assert Ok("1.0") = fstr("0x1.")
   let assert Ok("0.5") = fstr("0x.8")
@@ -108,9 +106,7 @@ pub fn parse_hexfloat_test() {
 }
 
 pub fn parse_decfloat_test() {
-  let fstr = fn(str) {
-    w.parse_decfloat(str) |> result.map(ieee_float.to_string)
-  }
+  let fstr = fn(str) { w.parse_decfloat(str) |> result.map(w.float_to_string) }
 
   let assert Ok("1.0") = fstr("1")
   let assert Ok("10.0") = fstr("1e1")

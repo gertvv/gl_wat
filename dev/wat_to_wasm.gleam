@@ -7,6 +7,7 @@ import gleam/option.{type Option, None}
 import gleam/pair
 import gleam/result
 import gleam/string
+import ieee_float
 
 pub fn memory_output_stream() {
   w.OutputStream(
@@ -370,8 +371,8 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
       }
       w.I64Const(value:)
     }
-    t.F32Const(value:) -> w.F32Const(value:)
-    t.F64Const(value:) -> w.F64Const(value:)
+    t.F32Const(value:) -> w.F32Const(convert_float(value))
+    t.F64Const(value:) -> w.F64Const(convert_float(value))
     t.I32EqZ -> w.I32EqZ
     t.I32Eq -> w.I32Eq
     t.I32NE -> w.I32NE
@@ -508,6 +509,17 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.I64ReinterpretF64 -> w.I64ReinterpretF64
     t.F32ReinterpretI32 -> w.F32ReinterpretI32
     t.F64ReinterpretI64 -> w.F64ReinterpretI64
+  }
+}
+
+fn convert_float(value: t.FullFloat) -> ieee_float.IEEEFloat {
+  case value {
+    t.Finite(value:) -> ieee_float.finite(value)
+    t.Infinite(sign: t.Positive) -> ieee_float.positive_infinity()
+    t.Infinite(sign: t.Negative) -> ieee_float.negative_infinity()
+    t.CanonNaN(sign: t.Positive) -> ieee_float.nan()
+    t.CanonNaN(sign: t.Negative) -> todo
+    t.NaN(sign:, payload:) -> todo
   }
 }
 
