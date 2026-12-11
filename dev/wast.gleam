@@ -667,10 +667,16 @@ fn run_test_case(ctx, test_case) {
         Error(_) -> done(ctx, Pass(line))
       }
     }
-    AssertMalformed(line:, module: MalformedBinary(_), reason: _) ->
-      done(ctx, Skip(line, reason: "binary module not supported"))
-    AssertInvalid(line:, module: InvalidBinary(_), reason: _) ->
-      done(ctx, Skip(line, reason: "binary module not supported"))
+    AssertMalformed(line:, module: MalformedBinary(bytes), reason:) ->
+      case wasmex.compile(ctx.store, bytes) {
+        Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
+        Error(_) -> done(ctx, Pass(line))
+      }
+    AssertInvalid(line:, module: InvalidBinary(bytes), reason:) ->
+      case wasmex.compile(ctx.store, bytes) {
+        Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
+        Error(_) -> done(ctx, Pass(line))
+      }
     AssertInvalid(line:, module: InvalidText(_), reason: _) ->
       done(ctx, Skip(line, reason: "invalid quoted module not supported"))
     AssertInvalid(line:, module: InvalidParsed(module), reason:) -> {
