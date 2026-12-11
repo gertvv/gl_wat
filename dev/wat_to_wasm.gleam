@@ -91,13 +91,12 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
       )
     }),
   )
-  // add tables
-  use mb <- result.try(list.try_fold(mod.tables, mb, add_table))
-  // add functions
+  // declare functions
   let sigs = list.map(mod.functions, map_function_signature)
   use #(mb, builders) <- result.try(w.create_function_builders(mb, sigs))
   let builders = list.zip(mod.functions, builders)
-  use mb <- result.try(list.try_fold(builders, mb, compile_function))
+  // add tables
+  use mb <- result.try(list.try_fold(mod.tables, mb, add_table))
   // add datas
   use mb <- result.try(list.try_fold(mod.datas, mb, add_data))
   // add elements
@@ -112,6 +111,8 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
     list.map(mod.exports, map_export)
     |> list.try_fold(mb, fn(mb, export) { w.add_export(mb, export) }),
   )
+  // compile functions
+  use mb <- result.try(list.try_fold(builders, mb, compile_function))
   Ok(mb)
 }
 

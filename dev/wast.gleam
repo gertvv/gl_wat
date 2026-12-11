@@ -498,8 +498,21 @@ pub fn main() {
     |> list.map(fn(outcome) {
       let #(name, outcome) = outcome
       case outcome {
-        Ok(_) -> "<li><a href='" <> name <> ".html'>" <> name <> "</a></li>"
-        Error(e) -> "<li>💥 " <> name <> ": " <> describe_error(e) <> "</li>"
+        Ok(res) ->
+          "<tr><td><a href='"
+          <> name
+          <> ".html'>"
+          <> name
+          <> "</a></td><td>"
+          <> summary(res)
+          <> "</td></td>"
+        Error(e) ->
+          "<tr><td> "
+          <> name
+          <> ": "
+          <> "</td><td>💥 "
+          <> describe_error(e)
+          <> "</td></tr>"
       }
     })
     |> string.join("\n")
@@ -508,6 +521,17 @@ pub fn main() {
   let pass = list.length(pass_fail.0)
   let fail = list.length(pass_fail.1)
 
+  let total =
+    list.fold(pass_fail.0, new_test_context(), fn(ctx, res) {
+      TestContext(
+        ..ctx,
+        num_pass: ctx.num_pass + res.num_pass,
+        num_skip: ctx.num_skip + res.num_skip,
+        num_fail: ctx.num_fail + res.num_fail,
+        num_boom: ctx.num_boom + res.num_boom,
+      )
+    })
+
   let assert Ok(_) =
     simplifile.write(
       reports_dir <> "index.html",
@@ -515,9 +539,11 @@ pub fn main() {
         <> int.to_string(pass)
         <> "; Error: "
         <> int.to_string(fail)
-        <> "</p><ol>"
+        <> "</p><p>"
+        <> summary(total)
+        <> "</p><table>"
         <> report
-        <> "</ol></html>",
+        <> "</table></html>",
     )
   Nil
 }
@@ -556,7 +582,7 @@ const html_head =
   "<head>"
   <> "<style>.pass { display: none; } th, td { border: 1px solid gray; }</style></head>"
 
-fn run_wast_file(test_name) -> Result(Nil, TestFileError(a)) {
+fn run_wast_file(test_name) -> Result(TestContext, TestFileError(a)) {
   io.println("")
   io.println(string.repeat("=", 80))
   io.println("")
@@ -624,20 +650,24 @@ fn run_wast_file(test_name) -> Result(Nil, TestFileError(a)) {
       "<html>"
         <> html_head
         <> "<body><p>"
-        <> " ✅ "
-        <> int.to_string(res.num_pass)
-        <> " 🙈 "
-        <> int.to_string(res.num_skip)
-        <> " 👎 "
-        <> int.to_string(res.num_fail)
-        <> " 💥 "
-        <> int.to_string(res.num_boom)
+        <> summary(res)
         <> "</p><table>"
         <> "<tr><th></th><th>Expected</th><th>Actual</th></tr>"
         <> string.join(report, "\n")
         <> "</table></body></html>",
     )
-  Ok(Nil)
+  Ok(res)
+}
+
+fn summary(res: TestContext) -> String {
+  " ✅ "
+  <> int.to_string(res.num_pass)
+  <> " 🙈 "
+  <> int.to_string(res.num_skip)
+  <> " 👎 "
+  <> int.to_string(res.num_fail)
+  <> " 💥 "
+  <> int.to_string(res.num_boom)
 }
 
 fn result_name(res: TestResult) -> String {
