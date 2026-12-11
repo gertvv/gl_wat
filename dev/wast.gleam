@@ -2,7 +2,6 @@ import bigi.{type BigInt}
 import exception
 import filepath
 import gl_wasm/wasm
-import gl_wat
 import gl_wat as w
 import gleam/bit_array
 import gleam/bool
@@ -25,8 +24,8 @@ import wat_to_wasm
 pub type Literal {
   LiteralI32(Int)
   LiteralI64(BigInt)
-  LiteralF32(gl_wat.FullFloat)
-  LiteralF64(gl_wat.FullFloat)
+  LiteralF32(w.FullFloat)
+  LiteralF64(w.FullFloat)
   LiteralNullUnspecified
   LiteralNull(RefType)
   LiteralRef(RefType, Int)
@@ -478,6 +477,9 @@ pub fn main() {
       && name != "memory_grow"
       && name != "multi-memory/imports4"
       && name != "table_grow"
+      // requires a number of memory pages or table size that wasmex doesn't seem to allow
+      && name != "memory"
+      && name != "table"
       // TODO: crashes for unclear reason
       && name != "linking"
     })
@@ -550,7 +552,9 @@ fn ellipsize(lexeme: String, max_len: Int) -> String {
   }
 }
 
-const html_head = "<head>" <> "<style>.pass { display: none; }</style></head>"
+const html_head =
+  "<head>"
+  <> "<style>.pass { display: none; } th, td { border: 1px solid gray; }</style></head>"
 
 fn run_wast_file(test_name) -> Result(Nil, TestFileError(a)) {
   io.println("")
@@ -599,10 +603,10 @@ fn run_wast_file(test_name) -> Result(Nil, TestFileError(a)) {
           "<td colspan=2>💥 " <> error <> "</td></tr>"
         }
         Fail(line: _, expect:, actual:) -> {
-          "<td>👎" <> expect <> "</td><td>" <> actual <> "</td>"
+          "<td>👎 " <> expect <> "</td><td>" <> actual <> "</td>"
         }
         Skip(line: _, reason:) -> {
-          "<td colspan=2>" <> reason <> "</td>"
+          "<td colspan=2>🙈 " <> reason <> "</td>"
         }
         Pass(line: _) -> {
           "<td colspan=2>✅</td>"
@@ -629,6 +633,7 @@ fn run_wast_file(test_name) -> Result(Nil, TestFileError(a)) {
         <> " 💥 "
         <> int.to_string(res.num_boom)
         <> "</p><table>"
+        <> "<tr><th></th><th>Expected</th><th>Actual</th></tr>"
         <> string.join(report, "\n")
         <> "</table></body></html>",
     )
@@ -727,6 +732,20 @@ fn run_test_case(ctx, test_case) {
     }
     AssertReturn(line:, invoke:, expect:) -> {
       use <- module_id_guard(line, invoke.module_id, ctx)
+      use <- bool.guard(
+        case expect {
+          [Literal(LiteralF64(w.NaN(..)))]
+          | [Literal(LiteralF32(w.NaN(..)))]
+          | [Literal(LiteralF32(w.Infinite(..)))]
+          | [Literal(LiteralF64(w.Infinite(..)))]
+          | [ExpectF32ArithmeticNaN]
+          | [ExpectF32CanonicalNaN]
+          | [ExpectF64ArithmeticNaN]
+          | [ExpectF64CanonicalNaN] -> True
+          _ -> False
+        },
+        done(ctx, Skip(line, "Skipping NaN return case due to Wasmex crash")),
+      )
       case
         call_function(ctx.instance, invoke),
         list.try_map(expect, expectation_to_wasmex_num)
@@ -824,6 +843,13 @@ fn expectation_to_wasmex_num(
 fn literal_to_wasmex_num(arg: Literal) -> Result(wasmex.Number, String) {
   case arg {
     LiteralI32(val) -> Ok(wasmex.NumInt(val))
+    LiteralI64(val) -> {
+      // safe on erlang
+      let assert Ok(val) = bigi.to_int(val)
+      Ok(wasmex.NumInt(val))
+    }
+    LiteralF32(w.Finite(val)) -> Ok(wasmex.NumFloat(val))
+    LiteralF64(w.Finite(val)) -> Ok(wasmex.NumFloat(val))
     _ -> Error("Unable to convert to number: " <> string.inspect(arg))
   }
 }
@@ -855,7 +881,7 @@ fn print_result(result: TestResult) {
       io.print("👎")
     }
     Skip(..) -> {
-      io.print("-")
+      io.print("🙈")
     }
     Pass(..) -> {
       io.print("✅")

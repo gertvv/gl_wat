@@ -10,7 +10,7 @@ import gleam/pair
 import gleam/regexp.{type Regexp}
 import gleam/result
 import gleam/string
-import ieee_float.{type IEEEFloat}
+import ieee_float
 import nibble
 import nibble/lexer
 
@@ -90,7 +90,7 @@ pub fn lexer() {
         // TODO: the spec's definition of whitespace
         lexer.whitespace(Nil) |> lexer.ignore(),
       ]
-      BlockComment(depth:) -> [
+      BlockComment(..) -> [
         lexer.custom(block_comment_start_lexer),
         lexer.custom(block_comment_end_lexer),
         lexer.drop(drop_block_comment_content),
@@ -184,7 +184,10 @@ pub fn parse_decfloat(str: String) -> Result(FullFloat, String) {
       False -> str
     }
   }
-  let #(mant, exp) = string.split_once(str, "e") |> result.unwrap(#(str, "0"))
+  let #(mant, exp) =
+    string.split_once(str, "e")
+    |> result.or(string.split_once(str, "E"))
+    |> result.unwrap(#(str, "0"))
   let #(whole, frac) =
     string.split_once(mant, ".") |> result.unwrap(#(mant, "0"))
   let f = ieee_float.parse(def(whole) <> "." <> def(frac) <> "e" <> def(exp))
@@ -227,16 +230,15 @@ pub fn parse_hexfloat(str: String) -> Result(FullFloat, String) {
   // count fractional digits into the exponent (each hex digit is 4 bits)
   let exp = exp - 4 * frac_digits
   let msb = msb(mant)
-  // early return for zero
-  use <- bool.guard(msb == -1, {
+  // the actual exponent increases by the number of significant bits
+  let exp = exp + msb
+  // early return for zero or too small
+  use <- bool.guard(msb == -1 || exp < -1074, {
     let assert Ok(val) =
       ieee_float.from_bytes_64_be(<<sign:size(1), 0:size(63)>>)
       |> ieee_float.to_finite
     Ok(Finite(val))
   })
-  // the actual exponent increases by the number of significant bits
-  let exp = exp + msb
-  use <- bool.guard(exp < -1074, Error("Too small: " <> str))
   use <- bool.guard(exp > 1023, Error("Too large: " <> str))
   // drop the leading zeros
   let lead = bit_array.bit_size(mant) - { msb + 1 }
@@ -1591,10 +1593,7 @@ fn table_parser(ctx: ParseContext) {
           use ExprReturn(impl:, instr: expr) <- nibble.do(expr_parser(ctx))
           use expr <- nibble.do(case expr, ref_type {
             [], Nullable(ht) -> nibble.return([RefNull(ht)])
-            [], _ ->
-              nibble.fail(
-                "missing initialization expression for non-null reftype",
-              )
+            [], _ -> nibble.return([])
             _, _ -> nibble.return(expr)
           })
           use _ <- nibble.do(nibble.token(RParen))
@@ -1773,7 +1772,7 @@ fn memory_parser(ctx: ParseContext) {
         {
           // inline data case
           use _ <- nibble.do(nibble.token(LKeyword("data")))
-          use data <- nibble.do(string_bytes_parser())
+          use data <- nibble.do(data_bytes_parser())
           let n = bit_array.byte_size(data)
           let n = {
             { n + page_size - 1 } / page_size
@@ -2669,7 +2668,6 @@ fn mem_instr_parser(
       use t <- nibble.do(nibble.any())
       case t {
         Keyword("align=" <> align) -> {
-          // TODO: base2log align
           case parse_int(align) |> result.try(as_pow2) {
             Ok(align) -> nibble.return(align)
             Error(_) -> nibble.fail("invalid align=" <> align)
@@ -2690,7 +2688,11 @@ fn as_pow2(num: Int) -> Result(Int, Nil) {
     num ->
       case num % 2 {
         1 -> Error(Nil)
-        _ -> as_pow2(num / 2)
+        _ ->
+          case as_pow2(num / 2) {
+            Ok(n) -> Ok(n + 1)
+            Error(e) -> Error(e)
+          }
       }
   }
 }

@@ -7,7 +7,6 @@ import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 import gleeunit
-import ieee_float
 import nibble
 import nibble/lexer
 
@@ -95,13 +94,14 @@ pub fn parse_hexfloat_test() {
   assert act_max_val == "1.7976931348623157e308"
   let assert Ok("0.0") = fstr("+0x0p+0")
   let assert Ok("-0.0") = fstr("-0x0p+0")
+  let assert Ok("0.0") = fstr("+0x0.000000000000080000000000p-1022")
+  let assert Ok("0.0") = fstr("0x1p-1075")
   // Error cases
   let assert Error("Invalid hexfloat: 0x1_000.0") =
     w.parse_hexfloat("0x1_000.0")
   let assert Error("Invalid hexfloat: 0.0") = w.parse_hexfloat("0.0")
   let assert Error("Invalid hexfloat: 0x0G") = w.parse_hexfloat("0x0G")
   let assert Error("Invalid hexfloat: 0x1p2f") = w.parse_hexfloat("0x1p2f")
-  let assert Error("Too small: 0x1p-1075") = w.parse_hexfloat("0x1p-1075")
   let assert Error("Too large: 0x1p1024") = w.parse_hexfloat("0x1p1024")
 }
 
@@ -111,6 +111,7 @@ pub fn parse_decfloat_test() {
   let assert Ok("1.0") = fstr("1")
   let assert Ok("10.0") = fstr("1e1")
   let assert Ok("123.0") = fstr("123.")
+  let assert Ok(_) = fstr("122000.11354E023")
 }
 
 pub fn str_lexer_test() {
@@ -605,12 +606,6 @@ pub fn parse_module_table_test() {
     ..,
   )) = parse_module("(table $t 8 anyref)")
   assert lo == 8
-}
-
-pub fn parse_module_table_non_null_requires_initializer_test() {
-  let assert Ok(_) =
-    parse_module("(table $t 8 (ref any))")
-    |> errors_include("missing initialization expression for non-null reftype")
 }
 
 pub fn parse_module_table_initializer_test() {

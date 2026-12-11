@@ -42,17 +42,30 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
             source,
           )
         t.ImportMemory(address_type:, limits:, ..) ->
-          w.import_memory(mb, limits.min, limits.max, source)
+          w.import_memory(
+            mb,
+            map_address_type(address_type),
+            map_limits(limits),
+            source,
+          )
         t.ImportTable(address_type:, limits:, ref_type:, ..) ->
-          w.import_table(mb, map_limits(limits), map_ref_type(ref_type), source)
+          w.import_table(
+            mb,
+            map_address_type(address_type),
+            map_limits(limits),
+            map_ref_type(ref_type),
+            source,
+          )
         t.ImportFunction(type_:, ..) ->
           w.import_function(mb, type_, None, source)
       }
     }),
   )
+  // add tags
   use mb <- result.try(
     list.try_fold(mod.tags, mb, fn(mb, tag) { w.add_tag(mb, tag.type_) }),
   )
+  // add globals
   use mb <- result.try(
     list.try_fold(mod.globals, mb, fn(mb, global) {
       use #(mb, gb) <- result.try(w.create_global_builder(
@@ -71,7 +84,11 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
   // add memories
   use mb <- result.try(
     list.try_fold(mod.memories, mb, fn(mb, memory) {
-      w.add_memory(mb, memory.limits.min, memory.limits.max)
+      w.add_memory(
+        mb,
+        map_address_type(memory.address_type),
+        map_limits(memory.limits),
+      )
     }),
   )
   // add tables
@@ -81,9 +98,15 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
   use #(mb, builders) <- result.try(w.create_function_builders(mb, sigs))
   let builders = list.zip(mod.functions, builders)
   use mb <- result.try(list.try_fold(builders, mb, compile_function))
-  // TODO: add datas
+  // add datas
+  use mb <- result.try(list.try_fold(mod.datas, mb, add_data))
+  // add elements
   use mb <- result.try(list.try_fold(mod.elements, mb, add_element))
-  // TODO: add start
+  // add start
+  use mb <- result.try(case mod.start {
+    option.Some(t.Start(fidx)) -> w.set_start_function(mb, fidx)
+    None -> Ok(mb)
+  })
   // add exports
   use mb <- result.try(
     list.map(mod.exports, map_export)
@@ -92,17 +115,47 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
   Ok(mb)
 }
 
+fn map_address_type(address_type: t.AddressType) -> w.AddressType {
+  case address_type {
+    t.Address32 -> w.Address32
+    t.Address64 -> w.Address64
+  }
+}
+
+fn add_data(
+  mb: w.ModuleBuilder,
+  data: t.Data(Int),
+) -> Result(w.ModuleBuilder, String) {
+  case data {
+    t.PassiveData(id: _, data:) -> w.add_passive_data(mb, data)
+    t.ActiveData(id: _, data:, memory_index:, offset:) -> {
+      use db <- result.try(w.create_active_data_builder(mb, data, memory_index))
+      use db <- result.try(
+        list.map(offset, map_instruction) |> list.try_fold(db, add_instr),
+      )
+      use db <- result.try(add_instr(db, w.End))
+      w.finalize_active_data(mb, db)
+    }
+  }
+}
+
 fn add_table(
   mb: w.ModuleBuilder,
   table: t.Table(Int),
 ) -> Result(w.ModuleBuilder, String) {
   case table.ref_type, table.expr {
     t.Nullable(ht), [] ->
-      w.add_table_default(mb, map_limits(table.limits), map_heap_type(ht))
+      w.add_table_default(
+        mb,
+        map_address_type(table.address_type),
+        map_limits(table.limits),
+        map_heap_type(ht),
+      )
     t.NonNull(_), [] -> Error("Non-null reference type without initializer")
     rt, expr -> {
       use tb <- result.try(w.create_table_builder(
         mb,
+        map_address_type(table.address_type),
         map_limits(table.limits),
         map_ref_type(rt),
       ))
