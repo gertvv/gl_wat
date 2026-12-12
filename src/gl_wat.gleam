@@ -1112,7 +1112,7 @@ fn update_context(
   impl: List(ImplicitFunc),
   decls: List(Decl),
 ) -> ParseContext {
-  let ctx = ParseContext(..ctx, impl: rev_prepend(impl, ctx.impl))
+  let ctx = ParseContext(..ctx, impl: list.append(ctx.impl, impl))
   list.fold(decls, ctx, fn(ctx, decl) {
     case decl {
       TypeDecl(rec_type) -> {

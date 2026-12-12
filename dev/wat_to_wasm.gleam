@@ -129,7 +129,7 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
   use mb <- result.try(
     list.try_fold(function_builders, mb, fn(mb, builder) {
       compile_function(mb, builder)
-      |> result.map_error(fn(msg) { msg <> string.inspect(builder.0) })
+      |> result.map_error(fn(msg) { msg <> " " <> string.inspect(builder.0) })
     }),
   )
   Ok(mb)
@@ -599,7 +599,7 @@ fn convert_float(value: t.FullFloat) -> ieee_float.IEEEFloat {
 
 fn map_block_type(bt: t.BlockType(Int)) -> w.BlockType {
   case bt {
-    t.BlockTypeUse(type_:, params:, results:) -> todo
+    t.BlockTypeUse(type_:, ..) -> w.BlockTypeUse(type_)
     t.BlockResult(vt) -> w.BlockValue(map_value_type(vt))
     t.BlockEmpty -> w.BlockEmpty
   }

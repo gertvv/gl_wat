@@ -850,6 +850,30 @@ pub fn parse_module_func_implicit_type_matches_existing_test() {
     )
 }
 
+pub fn parse_module_complex_implicit_types_test() {
+  let assert Ok(w.Module(types:, ..)) =
+    parse_and_resolve_module(
+      [
+        "(func $f (result f64) (f64.const 0))",
+        "(func $g (param i32))",
+        "(type $t (func (param i32)))",
+        "(func $i32->void (type 0))",
+        "(func $void->f64 (type 1) (f64.const 0))",
+        "(func $check (call $i32->void (i32.const 0)) (drop (call $void->f64)))",
+      ]
+      |> string.join("\n"),
+    )
+  assert [
+      w.Func([w.Param(None, w.I32)], []),
+      w.Func([], [w.F64]),
+      w.Func([], []),
+    ]
+    == list.map(types, fn(t) {
+      let assert [def] = t.defs
+      def.def
+    })
+}
+
 pub fn resolve_local_ids_test() {
   let assert Ok(w.Module(
     functions: [w.Function(expr: [w.LocalGet(0), w.LocalSet(1)], ..)],
