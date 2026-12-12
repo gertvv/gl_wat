@@ -802,24 +802,35 @@ fn run_test_case(ctx, test_case) {
     AssertGet(..) -> todo
     AssertException(line:, invoke:) -> todo
     AssertTrap(line:, invoke:, reason: _) -> {
-      use <- module_id_guard(line, invoke.module_id, ctx)
-      case call_function(ctx.instance, invoke) {
-        Ok(actual) ->
-          done(ctx, Fail(line, expect: "trap", actual: string.inspect(actual)))
-        Error(e) ->
-          case string.contains(e, "(wasm trap:") {
-            True -> done(ctx, Pass(line))
-            False -> done(ctx, Boom(line, e))
-          }
-      }
+      assert_invoke_error(ctx, line, invoke, "trap", string.contains(
+        _,
+        "(wasm trap:",
+      ))
     }
     AssertTrapOnInit(line:, module:, reason:) -> todo
-    AssertExhaustion(line:, invoke:, reason:) -> todo
+    AssertExhaustion(line:, invoke:, reason:) -> {
+      assert_invoke_error(ctx, line, invoke, "exhaustion", string.contains(
+        _,
+        "(wasm trap: call stack exhausted)",
+      ))
+    }
     AssertUnlinkable(line:, module:, reason:) -> todo
   }
   |> fn(ctx) {
     let _ = list.first(ctx.results) |> result.map(print_result)
     ctx
+  }
+}
+
+fn assert_invoke_error(ctx, line, invoke: Invoke, expect, matcher) {
+  use <- module_id_guard(line, invoke.module_id, ctx)
+  case call_function(ctx.instance, invoke) {
+    Ok(actual) -> done(ctx, Fail(line, expect:, actual: string.inspect(actual)))
+    Error(e) ->
+      case matcher(e) {
+        True -> done(ctx, Pass(line))
+        False -> done(ctx, Boom(line, e))
+      }
   }
 }
 

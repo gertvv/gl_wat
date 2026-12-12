@@ -2215,11 +2215,11 @@ fn basic_instr_parser(
       |> m
     "call" -> one_arg_parser(index_parser(), Call) |> m
     "call_ref" -> one_arg_parser(index_parser(), CallRef) |> m
-    "call_indirect" -> call_indirect_parser(CallIndirect) |> m
+    "call_indirect" -> call_indirect_parser(CallIndirect)
     "return" -> r(Return)
     "return_call" -> one_arg_parser(index_parser(), ReturnCall) |> m
     "return_call_ref" -> one_arg_parser(index_parser(), ReturnCallRef) |> m
-    "return_call_indirect" -> call_indirect_parser(ReturnCallIndirect) |> m
+    "return_call_indirect" -> call_indirect_parser(ReturnCallIndirect)
     "throw" -> one_arg_parser(index_parser(), Throw) |> m
     "throw_ref" -> ThrowRef |> r
     // variable instructions
@@ -2572,9 +2572,17 @@ fn call_indirect_parser(constr) {
     nibble.many(result_parser()) |> nibble.map(list.flatten),
   )
   let type_ = option.unwrap(type_, IndexImplicit(ImplicitFunc(params, results)))
-  nibble.return([
-    constr(table_index, type_, params, results),
-  ])
+  nibble.return(
+    ExprReturn(
+      case type_ {
+        IndexImplicit(impl) -> [impl]
+        _ -> []
+      },
+      [
+        constr(table_index, type_, params, results),
+      ],
+    ),
+  )
 }
 
 fn folded_if_parser(
@@ -3715,7 +3723,9 @@ fn resolve_type(type_index: Index, ctx: IdContext) -> Result(Int, String) {
     IndexId(_) -> resolve_id(type_index, ctx.types, "type")
     IndexImplicit(i) ->
       dict.get(ctx.func_types, i)
-      |> result.replace_error("missing implicit func type")
+      |> result.replace_error(
+        "missing implicit func type: " <> string.inspect(i),
+      )
   }
 }
 
