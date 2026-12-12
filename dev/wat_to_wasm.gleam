@@ -28,6 +28,7 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
       w.add_sub_type_group(mb, group) |> result.map(pair.first)
     }),
   )
+  // register imports
   use mb <- result.try(
     list.try_fold(mod.imports, mb, fn(mb, import_) {
       let source = w.ImportSource(import_.module_name, import_.import_name)
@@ -91,14 +92,14 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
       )
     }),
   )
-  // declare functions
-  let sigs = list.map(mod.functions, map_function_signature)
-  use #(mb, builders) <- result.try(w.create_function_builders(mb, sigs))
-  let builders = list.zip(mod.functions, builders)
   // add tables
   use mb <- result.try(list.try_fold(mod.tables, mb, add_table))
   // add datas
   use mb <- result.try(list.try_fold(mod.datas, mb, add_data))
+  // declare functions
+  let sigs = list.map(mod.functions, map_function_signature)
+  use #(mb, builders) <- result.try(w.create_function_builders(mb, sigs))
+  let builders = list.zip(mod.functions, builders)
   // add elements
   use mb <- result.try(list.try_fold(mod.elements, mb, add_element))
   // add start

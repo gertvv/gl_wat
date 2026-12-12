@@ -21,6 +21,8 @@ pub type Memory
 /// Elixir.Wasmex.Instance
 pub type Instance
 
+pub type EngineConfig
+
 @external(erlang, "Elixir.Wasmex", "start_link")
 pub fn start_link_ffi(opts: dict.Dict(Atom, Dynamic)) -> Result(Pid, Dynamic)
 
@@ -179,7 +181,7 @@ pub fn context_get_instance(context: CallContext) -> Result(Instance, Nil) {
   |> result.map(dynamic_as_instance)
 }
 
-@external(erlang, "Elixir.Wasmex.Store", "new")
+@external(erlang, "Elixir.WasmexFFI", "new_store_memory64")
 pub fn new_store() -> Result(StoreOrCaller, String)
 
 @external(erlang, "Elixir.Map", "fetch")
