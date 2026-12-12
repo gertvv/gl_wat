@@ -203,6 +203,18 @@ pub fn parse_func_two_results_test() {
     parse_func("(func (result f64) (param i32) (result i32))")
 }
 
+pub fn parse_func_mixed_params_test() {
+  let assert Ok(w.Function(params:, ..)) =
+    parse_func("(func (param f32) (param f64 i32))")
+  assert [w.F32, w.F64, w.I32] == list.map(params, fn(param) { param.typ })
+}
+
+pub fn parse_func_mixed_locals_test() {
+  let assert Ok(w.Function(locals:, ..)) =
+    parse_func("(func (local f32) (local f64 i32))")
+  assert [w.F32, w.F64, w.I32] == list.map(locals, fn(param) { param.typ })
+}
+
 pub fn parse_func_with_id_test() {
   let assert Ok(w.Function(id: Some("$f"), ..)) = parse_func("(func $f)")
 

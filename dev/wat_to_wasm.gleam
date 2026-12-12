@@ -67,21 +67,19 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
     list.try_fold(mod.tags, mb, fn(mb, tag) { w.add_tag(mb, tag.type_) }),
   )
   // add globals
-  use mb <- result.try(
-    list.try_fold(mod.globals, mb, fn(mb, global) {
-      use #(mb, gb) <- result.try(w.create_global_builder(
+  use #(mb, global_builders) <- result.try(
+    list.try_fold(mod.globals, #(mb, []), fn(acc, global) {
+      let #(mb, builders) = acc
+      use #(mb, gb) <- result.map(w.create_global_builder(
         mb,
         None,
         map_mutability(global.mutability),
         map_value_type(global.value_type),
       ))
-      use gb <- result.try(
-        list.map(global.expr, map_instruction) |> list.try_fold(gb, add_instr),
-      )
-      use gb <- result.try(w.add_instruction(gb, w.End))
-      w.finalize_global(mb, gb)
+      #(mb, [gb, ..builders])
     }),
   )
+  let global_builders = list.zip(mod.globals, list.reverse(global_builders))
   // add memories
   use mb <- result.try(
     list.try_fold(mod.memories, mb, fn(mb, memory) {
@@ -92,14 +90,17 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
       )
     }),
   )
+  // declare functions
+  let sigs = list.map(mod.functions, map_function_signature)
+  use #(mb, function_builders) <- result.try(w.create_function_builders(
+    mb,
+    sigs,
+  ))
+  let function_builders = list.zip(mod.functions, function_builders)
   // add tables
   use mb <- result.try(list.try_fold(mod.tables, mb, add_table))
   // add datas
   use mb <- result.try(list.try_fold(mod.datas, mb, add_data))
-  // declare functions
-  let sigs = list.map(mod.functions, map_function_signature)
-  use #(mb, builders) <- result.try(w.create_function_builders(mb, sigs))
-  let builders = list.zip(mod.functions, builders)
   // add elements
   use mb <- result.try(list.try_fold(mod.elements, mb, add_element))
   // add start
@@ -112,8 +113,25 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
     list.map(mod.exports, map_export)
     |> list.try_fold(mb, fn(mb, export) { w.add_export(mb, export) }),
   )
+  // compile global initializers
+  use mb <- result.try(
+    list.try_fold(global_builders, mb, fn(mb, global) {
+      let #(global, gb) = global
+      use gb <- result.try(w.update_code_builder(gb, mb))
+      use gb <- result.try(
+        list.map(global.expr, map_instruction) |> list.try_fold(gb, add_instr),
+      )
+      use gb <- result.try(w.add_instruction(gb, w.End))
+      w.finalize_global(mb, gb)
+    }),
+  )
   // compile functions
-  use mb <- result.try(list.try_fold(builders, mb, compile_function))
+  use mb <- result.try(
+    list.try_fold(function_builders, mb, fn(mb, builder) {
+      compile_function(mb, builder)
+      |> result.map_error(fn(msg) { msg <> string.inspect(builder.0) })
+    }),
+  )
   Ok(mb)
 }
 
