@@ -244,6 +244,7 @@ fn compile_function(
   func: #(t.Function(Int), w.CodeBuilder),
 ) -> Result(w.ModuleBuilder, String) {
   let #(func, fb) = func
+  use fb <- result.try(w.update_code_builder(fb, mb))
   use fb <- result.try(
     list.try_fold(func.locals, fb, fn(fb, local) {
       w.add_local(fb, map_param(local), local.id) |> result.map(pair.first)
