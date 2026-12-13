@@ -37,6 +37,7 @@ pub type Mode {
   BlockComment(Mode)
   StringMode(bytes_tree.BytesTree, fn(BitArray) -> Result(Token, Nil))
   LKeywordMode
+  InvalidMode
 }
 
 pub fn lexer() {
@@ -94,7 +95,7 @@ pub fn lexer() {
             StringMode(data, f) -> {
               case f(bytes_tree.to_bit_array(data)) {
                 Ok(token) -> lexer.Keep(token, Normal)
-                Error(_) -> lexer.Skip
+                Error(_) -> lexer.Drop(InvalidMode)
               }
             }
             _ -> lexer.NoMatch
@@ -210,6 +211,7 @@ pub fn lexer() {
       LKeywordMode -> lkeyword_lexers
       BlockComment(..) -> block_comment_lexers
       StringMode(..) -> string_lexers
+      InvalidMode -> []
     }
   })
 }

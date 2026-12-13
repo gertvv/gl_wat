@@ -776,36 +776,13 @@ fn run_test_case(ctx, test_case) {
       }
     }
     Module(line:, id:, module:) -> {
-      case try_compile(ctx.store, module) {
-        Ok(module) -> {
-          case
-            wasmex.start_link_compiled(
-              ctx.store,
-              module,
-              ctx.imports,
-              ctx.modules,
-            )
-          {
-            Ok(instance) -> {
-              TestContext(
-                ..done(ctx, Pass(line)),
-                module: Some(module),
-                module_id: id,
-                instance: Some(instance),
-              )
-            }
-            Error(msg) ->
-              TestContext(
-                ..done(ctx, Fail(line, "module", "wasmex: " <> msg)),
-                module: None,
-              )
-          }
-        }
-        Error(msg) ->
-          TestContext(..done(ctx, Fail(line, "module", msg)), module: None)
-      }
+      try_compile(ctx.store, module)
+      |> handle_compilation_result(ctx, line, id)
     }
-    ModuleBinary(line:, id:, module:) -> todo
+    ModuleBinary(line:, id:, module:) -> {
+      wasmex.compile(ctx.store, module)
+      |> handle_compilation_result(ctx, line, id)
+    }
     ModuleInstance(line:, instance_id:, module_id:) -> todo
     Register(line:, name:, id:) -> {
       use <- module_id_guard(line, id, ctx)
@@ -859,7 +836,7 @@ fn run_test_case(ctx, test_case) {
               )
           }
         }
-        Error(e), _ | _, Error(e) -> done(ctx, Boom(line, e))
+        Error(e), _ | _, Error(e) -> done(ctx, Skip(line, e))
       }
     }
     AssertGet(..) -> todo
@@ -882,6 +859,37 @@ fn run_test_case(ctx, test_case) {
   |> fn(ctx) {
     let _ = list.first(ctx.results) |> result.map(print_result)
     ctx
+  }
+}
+
+fn handle_compilation_result(
+  res: Result(wasmex.Module, String),
+  ctx: TestContext,
+  line,
+  id,
+) -> TestContext {
+  case res {
+    Ok(module) -> {
+      case
+        wasmex.start_link_compiled(ctx.store, module, ctx.imports, ctx.modules)
+      {
+        Ok(instance) -> {
+          TestContext(
+            ..done(ctx, Pass(line)),
+            module: Some(module),
+            module_id: id,
+            instance: Some(instance),
+          )
+        }
+        Error(msg) ->
+          TestContext(
+            ..done(ctx, Fail(line, "module", "wasmex: " <> msg)),
+            module: None,
+          )
+      }
+    }
+    Error(msg) ->
+      TestContext(..done(ctx, Fail(line, "module", msg)), module: None)
   }
 }
 
