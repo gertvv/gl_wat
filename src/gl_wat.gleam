@@ -28,9 +28,6 @@ pub type Token {
 
 const idchar = "[0-9A-Za-z!#$%&'*+-\\./:<=>?@\\\\^_`|~]"
 
-const strpat =
-  "\"([^\\x00-\\x19\\x7f\"\\\\]|\\\\t|\\\\n|\\\\r|\\\\\"|\\\\'|\\\\\\\\|\\\\u{0x[0-9A-Fa-f](_?[0-9A-Fa-f])*}|\\\\([0-9A-Fa-f]{2}))*\""
-
 const hexnum = "[0-9A-Fa-f](_?[0-9A-Fa-f])*"
 
 const decnum = "[0-9](_?[0-9])*"
@@ -38,7 +35,7 @@ const decnum = "[0-9](_?[0-9])*"
 pub type Mode {
   Normal
   BlockComment(Mode)
-  StringMode(bytes_tree.BytesTree)
+  StringMode(bytes_tree.BytesTree, fn(BitArray) -> Result(Token, Nil))
   LKeywordMode
 }
 
@@ -69,7 +66,6 @@ pub fn lexer() {
     regexp.from_string("^[+-]?(inf|nan(:0x" <> hexnum <> ")?)")
   let assert Ok(keyword_re) = regexp.from_string("^[a-z]" <> idchar <> "*$")
   let assert Ok(id_re) = regexp.from_string("^[$]" <> idchar <> "+$")
-  let assert Ok(name_id_re) = regexp.from_string("^[$]" <> strpat <> "$")
 
   let assert Ok(char_ucp_re) =
     regexp.from_string("^\\\\u{[0-9A-Fa-f](_?[0-9A-Fa-f])*}$")
@@ -81,8 +77,8 @@ pub fn lexer() {
         False -> lexer.NoMatch
         True ->
           case mode {
-            StringMode(data) ->
-              lexer.Drop(StringMode(bytes_tree.append(data, bits)))
+            StringMode(data, f) ->
+              lexer.Drop(StringMode(bytes_tree.append(data, bits), f))
             _ -> lexer.NoMatch
           }
       }
@@ -95,8 +91,11 @@ pub fn lexer() {
         // end of string: return accumulated data as a token
         "\"", _ ->
           case mode {
-            StringMode(data) -> {
-              lexer.Keep(String(bytes_tree.to_bit_array(data)), Normal)
+            StringMode(data, f) -> {
+              case f(bytes_tree.to_bit_array(data)) {
+                Ok(token) -> lexer.Keep(token, Normal)
+                Error(_) -> lexer.Skip
+              }
             }
             _ -> lexer.NoMatch
           }
@@ -115,14 +114,14 @@ pub fn lexer() {
     lexer.custom(fn(mode, lexeme, _) {
       // \u{<hexnum>}
       case regexp.check(char_ucp_re, lexeme), mode {
-        True, StringMode(data) -> {
+        True, StringMode(data, f) -> {
           let assert Ok(bytes) =
             lexeme
             |> string.drop_start(3)
             |> string.drop_end(1)
             |> string.replace("_", "")
             |> bit_array.base16_decode
-          lexer.Drop(StringMode(bytes_tree.append(data, bytes)))
+          lexer.Drop(StringMode(bytes_tree.append(data, bytes), f))
         }
         _, _ -> lexer.NoMatch
       }
@@ -130,10 +129,10 @@ pub fn lexer() {
     lexer.custom(fn(mode, lexeme, _) {
       // \<hexdigit><hexdigit>
       case regexp.check(char_hex_re, lexeme), mode {
-        True, StringMode(data) -> {
+        True, StringMode(data, f) -> {
           let assert Ok(bytes) =
             lexeme |> string.drop_start(1) |> bit_array.base16_decode
-          lexer.Drop(StringMode(bytes_tree.append(data, bytes)))
+          lexer.Drop(StringMode(bytes_tree.append(data, bytes), f))
         }
         _, _ -> lexer.NoMatch
       }
@@ -141,10 +140,11 @@ pub fn lexer() {
     lexer.custom(fn(mode, lexeme, _) {
       // any allowed raw character is just consumed
       case regexp.check(char_raw_re, lexeme), mode {
-        True, StringMode(data) ->
-          lexer.Drop(
-            StringMode(bytes_tree.append(data, bit_array.from_string(lexeme))),
-          )
+        True, StringMode(data, f) ->
+          lexer.Drop(StringMode(
+            bytes_tree.append(data, bit_array.from_string(lexeme)),
+            f,
+          ))
         _, _ -> lexer.NoMatch
       }
     }),
@@ -152,13 +152,12 @@ pub fn lexer() {
 
   let normal_mode_lexers = [
     separated_token(id_re, Id),
-    separated_token(name_id_re, Id),
     separated_token(int_re, Integer),
     separated_token(decfloat_re, Float),
     separated_token(hexfloat_re, Float),
     separated_token(nanfloat_re, Float),
     separated_token(keyword_re, Keyword),
-    lexer.custom(fn(mode, lexeme, lookahead) {
+    lexer.custom(fn(_mode, lexeme, lookahead) {
       case lexeme == "(" && lookahead != ";" && lookahead != "@" {
         True -> lexer.Drop(LKeywordMode)
         False -> lexer.NoMatch
@@ -168,7 +167,16 @@ pub fn lexer() {
     lexer.comment(";;", fn(_) { Nil }) |> lexer.ignore(),
     lexer.custom(fn(_, lexeme, _) {
       case lexeme {
-        "\"" -> lexer.Drop(StringMode(bytes_tree.new()))
+        "\"" ->
+          lexer.Drop(
+            StringMode(bytes_tree.new(), fn(bytes) { Ok(String(bytes)) }),
+          )
+        "$\"" ->
+          lexer.Drop(
+            StringMode(bytes_tree.new(), fn(bytes) {
+              bit_array.to_string(bytes) |> result.map(Id)
+            }),
+          )
         _ -> lexer.NoMatch
       }
     }),

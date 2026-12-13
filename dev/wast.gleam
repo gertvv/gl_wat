@@ -523,14 +523,14 @@ pub fn main() {
           <> name
           <> ".html'>"
           <> name
-          <> "</a></td><td>"
+          <> "</a></td>"
           <> summary(res)
-          <> "</td></td>"
+          <> "</td>"
         Error(e) ->
           "<tr><td> "
           <> name
           <> ": "
-          <> "</td><td>💥 "
+          <> "</td><td colspan='7'>💥 "
           <> describe_error(e)
           <> "</td></tr>"
       }
@@ -558,15 +558,15 @@ pub fn main() {
   let assert Ok(_) =
     simplifile.write(
       reports_dir <> "index.html",
-      "<html><p>Parsed: "
+      "<html>"
+        <> html_head
+        <> "<p>Parsed: "
         <> int.to_string(pass)
         <> "; Error: "
         <> int.to_string(fail)
-        <> "</p><p>"
+        <> "</p><table><tr><th>Total</th>"
         <> summary(total)
-        <> "</p><p>"
-        <> format_timings(total)
-        <> "</p><table>"
+        <> "</tr>"
         <> report
         <> "</table></html>",
     )
@@ -605,7 +605,7 @@ fn ellipsize(lexeme: String, max_len: Int) -> String {
 
 const html_head =
   "<head>"
-  <> "<style>.pass { display: none; } th, td { border: 1px solid gray; }</style></head>"
+  <> "<style>.pass { display: none; } th, td { border: 1px solid gray; } .num { text-align: right; }</style></head>"
 
 fn run_wast_file(test_name) -> Result(TestContext, TestFileError(a)) {
   io.println("")
@@ -712,14 +712,21 @@ fn format_timings(res: TestContext) -> String {
 }
 
 fn summary(res: TestContext) -> String {
-  " ✅ "
+  "<td class='num'>"
   <> int.to_string(res.num_pass)
-  <> " 🙈 "
+  <> " ✅</td><td class='num'>"
   <> int.to_string(res.num_skip)
-  <> " 👎 "
+  <> " 🙈</td><td class='num'>"
   <> int.to_string(res.num_fail)
-  <> " 💥 "
+  <> " 👎</td><td class='num'>"
   <> int.to_string(res.num_boom)
+  <> " 💥</td><td class='num'>"
+  <> int.to_string(duration.to_milliseconds(res.duration_lex))
+  <> "ms</td><td class='num'>"
+  <> int.to_string(duration.to_milliseconds(res.duration_parse))
+  <> "ms</td><td class='num'>"
+  <> int.to_string(duration.to_milliseconds(res.duration_run))
+  <> "ms</td>"
 }
 
 fn result_name(res: TestResult) -> String {
