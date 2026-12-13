@@ -159,12 +159,6 @@ pub fn lexer() {
     separated_token(nanfloat_re, Float),
     separated_token(keyword_re, Keyword),
     lexer.custom(lparen_lexer),
-    lexer_keep(fn(lexeme, lookahead) {
-      case lexeme == "(" && lookahead != ";" {
-        True -> Ok(LParen)
-        False -> Error(Nil)
-      }
-    }),
     lexer.token(")", RParen),
     lexer.comment(";;", fn(_) { Nil }) |> lexer.ignore(),
     lexer.custom(fn(_, lexeme, _) {
