@@ -686,9 +686,9 @@ fn run_wast_file(test_name) -> Result(TestContext, TestFileError(a)) {
       "reports/" <> test_name <> ".html",
       "<html>"
         <> html_head
-        <> "<body><p>"
+        <> "<body><table>"
         <> summary(res)
-        <> "</p><p>"
+        <> "</table><p>"
         <> timings
         <> "</p><table>"
         <> "<tr><th></th><th>Expected</th><th>Actual</th></tr>"
@@ -804,24 +804,8 @@ fn run_test_case(ctx, test_case) {
     }
     AssertReturn(line:, invoke:, expect:) -> {
       use <- module_id_guard(line, invoke.module_id, ctx)
-      use <- bool.guard(
-        case expect {
-          [Literal(LiteralF64(w.NaN(..)))]
-          | [Literal(LiteralF32(w.NaN(..)))]
-          | [Literal(LiteralF32(w.Infinite(..)))]
-          | [Literal(LiteralF64(w.Infinite(..)))]
-          | [Literal(LiteralF64(w.CanonNaN(..)))]
-          | [Literal(LiteralF32(w.CanonNaN(..)))]
-          | [Literal(LiteralF64(w.Finite(-0.0)))]
-          | [Literal(LiteralF32(w.Finite(-0.0)))]
-          | [ExpectF32ArithmeticNaN]
-          | [ExpectF32CanonicalNaN]
-          | [ExpectF64ArithmeticNaN]
-          | [ExpectF64CanonicalNaN] -> True
-          _ -> False
-        },
-        done(ctx, Skip(line, "Skipping NaN return case due to Wasmex crash")),
-      )
+      use <- invoke_types_guard(line, invoke, ctx)
+      use <- expect_guard(line, expect, ctx)
       case
         call_function(ctx.instance, invoke),
         list.try_map(expect, expectation_to_wasmex_num)
@@ -836,12 +820,14 @@ fn run_test_case(ctx, test_case) {
               )
           }
         }
-        Error(e), _ | _, Error(e) -> done(ctx, Skip(line, e))
+        Error(e), _ | _, Error(e) -> done(ctx, Boom(line, e))
       }
     }
     AssertGet(..) -> todo
     AssertException(line:, invoke:) -> todo
     AssertTrap(line:, invoke:, reason: _) -> {
+      use <- module_id_guard(line, invoke.module_id, ctx)
+      use <- invoke_types_guard(line, invoke, ctx)
       assert_invoke_error(ctx, line, invoke, "trap", string.contains(
         _,
         "(wasm trap:",
@@ -849,6 +835,8 @@ fn run_test_case(ctx, test_case) {
     }
     AssertTrapOnInit(line:, module:, reason:) -> todo
     AssertExhaustion(line:, invoke:, reason:) -> {
+      use <- module_id_guard(line, invoke.module_id, ctx)
+      use <- invoke_types_guard(line, invoke, ctx)
       assert_invoke_error(ctx, line, invoke, "exhaustion", string.contains(
         _,
         "(wasm trap: call stack exhausted)",
@@ -909,7 +897,7 @@ fn module_id_guard(
   line: Int,
   id: Option(String),
   ctx: TestContext,
-  value: fn() -> TestContext,
+  callback: fn() -> TestContext,
 ) -> TestContext {
   bool.guard(
     case id, ctx.module_id {
@@ -925,7 +913,68 @@ fn module_id_guard(
         actual: "",
       ),
     ),
-    value,
+    callback,
+  )
+}
+
+fn invoke_types_guard(
+  line: Int,
+  invoke: Invoke,
+  ctx: TestContext,
+  callback: fn() -> TestContext,
+) -> TestContext {
+  let danger =
+    list.fold(invoke.args, False, fn(acc, arg) {
+      case is_unsafe_literal(arg) {
+        False -> acc
+        True -> True
+      }
+    })
+  bool.guard(
+    danger,
+    done(ctx, Skip(line:, reason: "Arguments can not be passed to Wasmex")),
+    callback,
+  )
+}
+
+fn is_unsafe_literal(literal: Literal) {
+  case literal {
+    LiteralI32(_) -> False
+    LiteralI64(_) -> False
+    LiteralF32(w.Finite(-0.0)) | LiteralF64(w.Finite(-0.0)) -> True
+    LiteralF32(w.Finite(_)) | LiteralF64(w.Finite(_)) -> False
+    LiteralF32(_) | LiteralF64(_) -> True
+    LiteralNullUnspecified -> True
+    LiteralNull(_) -> True
+    LiteralRef(_, _) -> True
+  }
+}
+
+fn expect_guard(
+  line: Int,
+  expect: List(Expectation),
+  ctx: TestContext,
+  callback: fn() -> TestContext,
+) -> TestContext {
+  let danger =
+    list.fold(expect, False, fn(acc, expect) {
+      case expect {
+        Literal(literal) ->
+          case is_unsafe_literal(literal) {
+            False -> acc
+            True -> True
+          }
+        TypeExpectation(_) -> True
+        ExpectF32CanonicalNaN -> True
+        ExpectF32ArithmeticNaN -> True
+        ExpectF64CanonicalNaN -> True
+        ExpectF64ArithmeticNaN -> True
+      }
+    })
+  bool.guard(
+    danger,
+    done(ctx, Skip(line:, reason: "Skipping due to unsafe return type")),
+    callback,
   )
 }
 
