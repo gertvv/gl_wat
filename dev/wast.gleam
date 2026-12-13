@@ -429,6 +429,7 @@ type TestContext {
 type TestFileError(a) {
   LexerError(lexer.Error)
   ParseError(List(nibble.DeadEnd(w.Token, a)))
+  IgnoredError(String)
 }
 
 fn new_test_context() {
@@ -482,7 +483,7 @@ const reports_dir = "reports/"
 pub fn main() {
   let assert Ok(_) = simplifile.clear_directory(reports_dir)
   let assert Ok(files) = simplifile.get_files(testsuite_dir)
-  let results =
+  let files =
     files
     |> list.filter(string.ends_with(_, ".wast"))
     |> list.map(fn(name) {
@@ -490,27 +491,44 @@ pub fn main() {
       |> string.remove_prefix(testsuite_dir)
       |> string.remove_suffix(".wast")
     })
-    |> list.filter(fn(name) {
-      !string.starts_with(name, "simd/")
-      && !string.starts_with(name, "relaxed-simd/")
-      // the following tests all require retaining *instances* of modules
-      && name != "memory_grow"
-      && name != "multi-memory/imports4"
-      && name != "table_grow"
-      // requires a number of memory pages or table size that wasmex doesn't seem to allow
-      && name != "memory"
-      && name != "table"
-      // TODO: crashes for unclear reason
-      && name != "linking"
-    })
+
+  let ignored =
+    [
+      #("memory_grow", "requires module instances"),
+      #("multi-memory/imports4", "requires module instances"),
+      #("table_grow", "requires module instances"),
+      #("memory", "requires too large memory"),
+      #("table", "requires too large table"),
+      #("linking", "crashes for some reason"),
+      ..list.filter_map(files, fn(name) {
+        case
+          string.starts_with(name, "simd/")
+          || string.starts_with(name, "relaxed-simd/")
+        {
+          True -> Ok(#(name, "SIMD not supported"))
+          False -> Error(Nil)
+        }
+      })
+    ]
+    |> dict.from_list
+
+  let results =
+    files
     |> list.sort(string.compare)
     |> list.map(fn(name) {
-      let res = run_wast_file(name)
-      case res {
-        Ok(_) -> Nil
-        Error(e) -> io.println(describe_error(e))
+      case dict.get(ignored, name) {
+        Ok(reason) -> {
+          #(name, Error(IgnoredError(reason)))
+        }
+        Error(_) -> {
+          let res = run_wast_file(name)
+          case res {
+            Ok(_) -> Nil
+            Error(e) -> io.println(describe_error(e))
+          }
+          #(name, res)
+        }
       }
-      #(name, res)
     })
 
   let report =
@@ -526,10 +544,15 @@ pub fn main() {
           <> "</a></td>"
           <> summary(res)
           <> "</td>"
+        Error(IgnoredError(reason)) ->
+          "<tr><td> "
+          <> name
+          <> "</td><td colspan='7'>🙈 "
+          <> reason
+          <> "</td></tr>"
         Error(e) ->
           "<tr><td> "
           <> name
-          <> ": "
           <> "</td><td colspan='7'>💥 "
           <> describe_error(e)
           <> "</td></tr>"
@@ -537,12 +560,20 @@ pub fn main() {
     })
     |> string.join("\n")
 
-  let pass_fail = result.partition(list.map(results, pair.second))
-  let pass = list.length(pass_fail.0)
-  let fail = list.length(pass_fail.1)
+  let #(passed, fail) = result.partition(list.map(results, pair.second))
+  let #(fail, skip) =
+    list.partition(fail, fn(res) {
+      case res {
+        IgnoredError(_) -> False
+        _ -> True
+      }
+    })
+  let pass = list.length(passed)
+  let fail = list.length(fail)
+  let skip = list.length(skip)
 
   let total =
-    list.fold(pass_fail.0, new_test_context(), fn(ctx, res) {
+    list.fold(passed, new_test_context(), fn(ctx, res) {
       TestContext(
         ..ctx,
         num_pass: ctx.num_pass + res.num_pass,
@@ -564,6 +595,8 @@ pub fn main() {
         <> int.to_string(pass)
         <> "; Error: "
         <> int.to_string(fail)
+        <> "; Skipped: "
+        <> int.to_string(skip)
         <> "</p><table><tr><th>Total</th>"
         <> summary(total)
         <> "</tr>"
@@ -575,6 +608,7 @@ pub fn main() {
 
 fn describe_error(e: TestFileError(a)) -> String {
   case e {
+    IgnoredError(reason) -> "Ignored: " <> reason
     LexerError(lexer.NoMatchFound(row:, col:, lexeme:)) ->
       "Lexer@"
       <> int.to_string(row)
