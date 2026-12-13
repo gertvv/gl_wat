@@ -1,5 +1,6 @@
 import bigi
 import gl_wat as w
+import gleam/bit_array
 import gleam/float
 import gleam/int
 import gleam/list
@@ -115,15 +116,18 @@ pub fn parse_decfloat_test() {
 }
 
 pub fn str_lexer_test() {
-  assert_lex_self_as("\"Hello, World!\"", w.String)
+  assert_lex_as("\"Hello, World!\"", w.String(<<"Hello, World!">>))
   let assert Error(_) = lex("\"Hello")
   let assert Error(_) = lex("\"Hello\t\"")
-  assert_lex_self_as("\"Hello\\tWorld\"", w.String)
-  assert_lex_self_as("\"Hello\\\"World\"", w.String)
-  assert_lex_self_as("\"Hello\\\\World\"", w.String)
-  assert_lex_self_as("\"\\u{0x7F_A2}\"", w.String)
-  assert_lex_self_as("\"\\5c\\00\"", w.String)
-  assert_lex_self_as("\"(func) (import \\\"\\\" \\\"\\\" (func))\"", w.String)
+  assert_lex_as("\"Hello\\tWorld\"", w.String(<<"Hello\tWorld">>))
+  assert_lex_as("\"Hello\\\"World\"", w.String(<<"Hello\"World">>))
+  assert_lex_as("\"Hello\\\\World\"", w.String(<<"Hello\\World">>))
+  assert_lex_as("\"\\u{7F_A2}\"", w.String(<<0x7f, 0xa2>>))
+  assert_lex_as("\"\\5c\\00\"", w.String(<<0x5c, 0x00>>))
+  assert_lex_as(
+    "\"(func) (import \\\"\\\" \\\"\\\" (func))\"",
+    w.String(<<"(func) (import \"\" \"\" (func))">>),
+  )
 }
 
 pub fn id_lexer_test() {
@@ -137,13 +141,13 @@ pub fn id_lexer_test() {
 pub fn comment_lexer_test() {
   let assert Ok(tokens) = lex("\"test\"  ;; some \"other\" (thing)\n$0")
   let tokens = list.map(tokens, fn(token) { token.value })
-  assert tokens == [w.String("\"test\""), w.Id("$0")]
+  assert tokens == [w.String(<<"test">>), w.Id("$0")]
 }
 
 pub fn block_comment_lexer_test() {
   let assert Ok(tokens) = lex("\"test\"  (; some \"other\" (thing);)$0")
   let tokens = list.map(tokens, fn(token) { token.value })
-  assert tokens == [w.String("\"test\""), w.Id("$0")]
+  assert tokens == [w.String(<<"test">>), w.Id("$0")]
   let assert Ok(tokens) = lex("$a (; (; $b ;) ;) $c")
   let tokens = list.map(tokens, fn(token) { token.value })
   assert tokens == [w.Id("$a"), w.Id("$c")]
@@ -1027,8 +1031,12 @@ pub fn module_tag_exports_test() {
 
 fn assert_lex_self_as(input, fun) {
   let assert Ok([token]) = lex(input)
-  assert token.lexeme == input
   assert token.value == fun(input)
+}
+
+fn assert_lex_as(input, expect) {
+  let assert Ok([token]) = lex(input)
+  assert token.value == expect
 }
 
 fn errors_include(res: Result(r, List(nibble.DeadEnd(a, b))), str) {

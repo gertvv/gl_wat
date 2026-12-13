@@ -1,6 +1,7 @@
 import bigi.{type BigInt}
 import gleam/bit_array
 import gleam/bool
+import gleam/bytes_tree
 import gleam/dict.{type Dict}
 import gleam/float
 import gleam/int
@@ -21,7 +22,7 @@ pub type Token {
   LKeyword(String)
   Integer(String)
   Float(String)
-  String(String)
+  String(BitArray)
   Id(String)
   // Reserved
 }
@@ -38,6 +39,7 @@ const decnum = "[0-9](_?[0-9])*"
 pub type Mode {
   Normal
   BlockComment(depth: Int)
+  StringMode(bytes_tree.BytesTree)
 }
 
 pub fn lexer() {
@@ -65,10 +67,88 @@ pub fn lexer() {
     )
   let assert Ok(nanfloat_re) =
     regexp.from_string("^[+-]?(inf|nan(:0x" <> hexnum <> ")?)")
-  let assert Ok(str_re) = regexp.from_string("^" <> strpat <> "$")
   let assert Ok(keyword_re) = regexp.from_string("^[a-z]" <> idchar <> "*$")
   let assert Ok(id_re) = regexp.from_string("^[$]" <> idchar <> "+$")
   let assert Ok(name_id_re) = regexp.from_string("^[$]" <> strpat <> "$")
+
+  let assert Ok(char_ucp_re) =
+    regexp.from_string("^\\\\u{[0-9A-Fa-f](_?[0-9A-Fa-f])*}$")
+  let assert Ok(char_hex_re) = regexp.from_string("^\\\\([0-9A-Fa-f]{2})$")
+  let assert Ok(char_raw_re) = regexp.from_string("^[^\\x00-\\x19\\x7f\\\\]$")
+  let string_token = fn(str, bits) {
+    lexer.custom(fn(mode: Mode, lexeme, _) {
+      case lexeme == str {
+        False -> lexer.NoMatch
+        True ->
+          case mode {
+            StringMode(data) ->
+              lexer.Drop(StringMode(bytes_tree.append(data, bits)))
+            _ -> lexer.NoMatch
+          }
+      }
+    })
+  }
+
+  let string_lexers = [
+    lexer.custom(fn(mode, lexeme, lookahead) {
+      case lexeme, lookahead {
+        // end of string: return accumulated data as a token
+        "\"", _ ->
+          case mode {
+            StringMode(data) -> {
+              lexer.Keep(String(bytes_tree.to_bit_array(data)), Normal)
+            }
+            _ -> lexer.NoMatch
+          }
+        // skip all matches if we eof in the middle of a string
+        _, "" -> lexer.Skip
+        // otherwise apply other matchers
+        _, _ -> lexer.NoMatch
+      }
+    }),
+    string_token("\\t", <<"\t">>),
+    string_token("\\n", <<"\n">>),
+    string_token("\\r", <<"\r">>),
+    string_token("\\\"", <<"\"">>),
+    string_token("\\'", <<"'">>),
+    string_token("\\\\", <<"\\">>),
+    lexer.custom(fn(mode, lexeme, _) {
+      // \u{<hexnum>}
+      case regexp.check(char_ucp_re, lexeme), mode {
+        True, StringMode(data) -> {
+          let assert Ok(bytes) =
+            lexeme
+            |> string.drop_start(3)
+            |> string.drop_end(1)
+            |> string.replace("_", "")
+            |> bit_array.base16_decode
+          lexer.Drop(StringMode(bytes_tree.append(data, bytes)))
+        }
+        _, _ -> lexer.NoMatch
+      }
+    }),
+    lexer.custom(fn(mode, lexeme, _) {
+      // \<hexdigit><hexdigit>
+      case regexp.check(char_hex_re, lexeme), mode {
+        True, StringMode(data) -> {
+          let assert Ok(bytes) =
+            lexeme |> string.drop_start(1) |> bit_array.base16_decode
+          lexer.Drop(StringMode(bytes_tree.append(data, bytes)))
+        }
+        _, _ -> lexer.NoMatch
+      }
+    }),
+    lexer.custom(fn(mode, lexeme, _) {
+      // any allowed raw character is just consumed
+      case regexp.check(char_raw_re, lexeme), mode {
+        True, StringMode(data) ->
+          lexer.Drop(
+            StringMode(bytes_tree.append(data, bit_array.from_string(lexeme))),
+          )
+        _, _ -> lexer.NoMatch
+      }
+    }),
+  ]
 
   let normal_mode_lexers = [
     separated_token(id_re, Id),
@@ -76,10 +156,8 @@ pub fn lexer() {
     separated_token(int_re, Integer),
     separated_token(decfloat_re, Float),
     separated_token(hexfloat_re, Float),
-    // TODO: worry about overlap between inf/nan and keywords?
     separated_token(nanfloat_re, Float),
     separated_token(keyword_re, Keyword),
-    separated_token(str_re, String),
     lexer.custom(lparen_lexer),
     lexer_keep(fn(lexeme, lookahead) {
       case lexeme == "(" && lookahead != ";" {
@@ -89,6 +167,12 @@ pub fn lexer() {
     }),
     lexer.token(")", RParen),
     lexer.comment(";;", fn(_) { Nil }) |> lexer.ignore(),
+    lexer.custom(fn(_, lexeme, _) {
+      case lexeme {
+        "\"" -> lexer.Drop(StringMode(bytes_tree.new()))
+        _ -> lexer.NoMatch
+      }
+    }),
     lexer.custom(block_comment_start_lexer),
     // TODO: annotations
     // TODO: the spec's definition of whitespace
@@ -105,6 +189,7 @@ pub fn lexer() {
     case mode {
       Normal -> normal_mode_lexers
       BlockComment(..) -> block_comment_lexers
+      StringMode(..) -> string_lexers
     }
   })
 }
@@ -141,6 +226,7 @@ fn block_comment_start_lexer(
       case mode {
         Normal -> lexer.Drop(BlockComment(depth: 1))
         BlockComment(depth:) -> lexer.Drop(BlockComment(depth: depth + 1))
+        StringMode(_) -> lexer.NoMatch
       }
     _ -> lexer.NoMatch
   }
@@ -317,50 +403,6 @@ fn find_msb(mant: BitArray, idx: Int) -> Int {
     <<_:size(1), r:bits>> -> find_msb(r, idx - 1)
     _ -> -1
   }
-}
-
-/// Lexes the content of a string
-fn string_lexer() {
-  let assert Ok(ucp_re) =
-    regexp.from_string("\\\\u{x[0-9A-Fa-f](_?[0-9A-Fa-f])*}")
-  let assert Ok(hex_re) = regexp.from_string("\\\\([0-9A-Fa-f]{2})")
-  lexer.simple([
-    lexer.token("\\t", <<"\t">>),
-    lexer.token("\\n", <<"\n">>),
-    lexer.token("\\r", <<"\r">>),
-    lexer.token("\\\"", <<"\"">>),
-    lexer.token("\\'", <<"'">>),
-    lexer.token("\\\\", <<"\\">>),
-    lexer.custom(fn(mode, lexeme, _) {
-      case regexp.check(ucp_re, lexeme) {
-        True -> {
-          let assert Ok(bytes) =
-            lexeme
-            |> string.drop_start(5)
-            |> string.drop_end(1)
-            |> bit_array.base16_decode
-          lexer.Keep(bytes, mode)
-        }
-        False -> lexer.NoMatch
-      }
-    }),
-    lexer.custom(fn(mode, lexeme, _) {
-      case regexp.check(hex_re, lexeme) {
-        True -> {
-          let assert Ok(bytes) =
-            lexeme |> string.drop_start(1) |> bit_array.base16_decode
-          lexer.Keep(bytes, mode)
-        }
-        False -> lexer.NoMatch
-      }
-    }),
-    lexer.custom(fn(mode, lexeme, _) {
-      case lexeme {
-        "\\" <> _ -> lexer.NoMatch
-        str -> lexer.Keep(bit_array.from_string(str), mode)
-      }
-    }),
-  ])
 }
 
 fn is_separator(lookahead: String) {
@@ -1886,24 +1928,10 @@ pub fn string_parser() -> nibble.Parser(String, Token, b) {
 
 pub fn string_bytes_parser() -> nibble.Parser(BitArray, Token, b) {
   use token <- nibble.do(nibble.any())
-  use str <- nibble.do(case token {
+  case token {
     String(str) -> nibble.return(str)
     _ -> nibble.fail("Expected a String token")
-  })
-  case decode_string(str) {
-    Ok(bytes) -> nibble.return(bytes)
-    Error(e) -> nibble.fail(e)
   }
-}
-
-fn decode_string(str: String) -> Result(BitArray, String) {
-  str
-  |> string.drop_start(1)
-  |> string.drop_end(1)
-  |> lexer.run(string_lexer())
-  |> result.map_error(string.inspect)
-  |> result.map(list.map(_, fn(t) { t.value }))
-  |> result.map(bit_array.concat)
 }
 
 fn address_type_parser() -> nibble.Parser(AddressType, Token, b) {
