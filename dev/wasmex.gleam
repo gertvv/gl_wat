@@ -242,11 +242,7 @@ pub fn call_function(
   let params =
     list.map(params, fn(param) {
       case param {
-        NumInt(i) ->
-          dynamic.int(case i > wasm.int32_s_max {
-            False -> i
-            True -> i - wasm.int32_u_max - 1
-          })
+        NumInt(i) -> dynamic.int(i)
         NumFloat(f) -> dynamic.float(f)
       }
     })

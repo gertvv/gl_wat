@@ -1008,11 +1008,22 @@ fn expectation_to_wasmex_num(
 
 fn literal_to_wasmex_num(arg: Literal) -> Result(wasmex.Number, String) {
   case arg {
-    LiteralI32(val) -> Ok(wasmex.NumInt(val))
+    LiteralI32(val) ->
+      Ok(
+        wasmex.NumInt(case val > wasm.int32_s_max {
+          False -> val
+          True -> val - wasm.int32_u_max - 1
+        }),
+      )
     LiteralI64(val) -> {
       // safe on erlang
       let assert Ok(val) = bigi.to_int(val)
-      Ok(wasmex.NumInt(val))
+      Ok(
+        wasmex.NumInt(case val > wasm.int64_s_max {
+          False -> val
+          True -> val - wasm.int64_u_max - 1
+        }),
+      )
     }
     LiteralF32(w.Finite(val)) -> Ok(wasmex.NumFloat(val))
     LiteralF64(w.Finite(val)) -> Ok(wasmex.NumFloat(val))
