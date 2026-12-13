@@ -618,7 +618,6 @@ fn run_wast_file(test_name) -> Result(TestContext, TestFileError(a)) {
   use tokens <- result.try(
     lexer.run_advanced(src, w.Normal, w.lexer()) |> result.map_error(LexerError),
   )
-  let tokens = w.simplify(tokens)
   let t1 = timestamp.system_time()
   use test_cases <- result.try(
     nibble.run(tokens, wast_parser()) |> result.map_error(ParseError),
@@ -920,7 +919,6 @@ fn try_parse(src: String) -> Result(w.ParsedModule, String) {
     lexer.run_advanced(src, w.Normal, w.lexer())
     |> result.map_error(string.inspect),
   )
-  let tokens = w.simplify(tokens)
   nibble.run(tokens, w.module_parser()) |> result.map_error(string.inspect)
 }
 

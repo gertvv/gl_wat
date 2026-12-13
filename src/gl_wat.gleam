@@ -16,7 +16,6 @@ import nibble
 import nibble/lexer
 
 pub type Token {
-  LParen
   RParen
   Keyword(String)
   LKeyword(String)
@@ -38,8 +37,9 @@ const decnum = "[0-9](_?[0-9])*"
 
 pub type Mode {
   Normal
-  BlockComment(depth: Int)
+  BlockComment(Mode)
   StringMode(bytes_tree.BytesTree)
+  LKeywordMode
 }
 
 pub fn lexer() {
@@ -158,7 +158,12 @@ pub fn lexer() {
     separated_token(hexfloat_re, Float),
     separated_token(nanfloat_re, Float),
     separated_token(keyword_re, Keyword),
-    lexer.custom(lparen_lexer),
+    lexer.custom(fn(mode, lexeme, lookahead) {
+      case lexeme == "(" && lookahead != ";" && lookahead != "@" {
+        True -> lexer.Drop(LKeywordMode)
+        False -> lexer.NoMatch
+      }
+    }),
     lexer.token(")", RParen),
     lexer.comment(";;", fn(_) { Nil }) |> lexer.ignore(),
     lexer.custom(fn(_, lexeme, _) {
@@ -173,6 +178,18 @@ pub fn lexer() {
     lexer.whitespace(Nil) |> lexer.ignore(),
   ]
 
+  let lkeyword_lexers = [
+    lexer.custom(fn(_, lexeme, lookahead) {
+      case is_separator(lookahead) && regexp.check(keyword_re, lexeme) {
+        True -> lexer.Keep(LKeyword(lexeme), Normal)
+        False -> lexer.NoMatch
+      }
+    }),
+    lexer.comment(";;", fn(_) { Nil }) |> lexer.ignore(),
+    lexer.custom(block_comment_start_lexer),
+    lexer.whitespace(Nil) |> lexer.ignore(),
+  ]
+
   let block_comment_lexers = [
     lexer.custom(block_comment_start_lexer),
     lexer.custom(block_comment_end_lexer),
@@ -182,6 +199,7 @@ pub fn lexer() {
   lexer.advanced(fn(mode) {
     case mode {
       Normal -> normal_mode_lexers
+      LKeywordMode -> lkeyword_lexers
       BlockComment(..) -> block_comment_lexers
       StringMode(..) -> string_lexers
     }
@@ -199,29 +217,13 @@ pub fn lexer_keep(
   })
 }
 
-fn lparen_lexer(
-  _mode: Mode,
-  lexeme: String,
-  lookahead: String,
-) -> lexer.Match(Token, Mode) {
-  case lexeme == "(" && lookahead != ";" {
-    True -> lexer.Keep(LParen, Normal)
-    False -> lexer.NoMatch
-  }
-}
-
 fn block_comment_start_lexer(
   mode: Mode,
   lexeme: String,
   _lookahead: String,
 ) -> lexer.Match(Token, Mode) {
   case lexeme {
-    "(;" ->
-      case mode {
-        Normal -> lexer.Drop(BlockComment(depth: 1))
-        BlockComment(depth:) -> lexer.Drop(BlockComment(depth: depth + 1))
-        StringMode(_) -> lexer.NoMatch
-      }
+    "(;" -> lexer.Drop(BlockComment(mode))
     _ -> lexer.NoMatch
   }
 }
@@ -234,9 +236,8 @@ fn block_comment_end_lexer(
   case lexeme {
     ";)" ->
       case mode {
-        BlockComment(depth:) if depth > 1 ->
-          lexer.Drop(BlockComment(depth: depth - 1))
-        _ -> lexer.Drop(Normal)
+        BlockComment(mode) -> lexer.Drop(mode)
+        _ -> lexer.NoMatch
       }
     _ -> lexer.NoMatch
   }
@@ -420,19 +421,6 @@ fn separated_token(
       False -> Error(Nil)
     }
   })
-}
-
-/// Simplifies the output of the lexer for use by the parser.
-pub fn simplify(tokens: List(lexer.Token(Token))) -> List(lexer.Token(Token)) {
-  list.fold(tokens, [], fn(acc, token) {
-    case acc, token {
-      [lexer.Token(_, _, LParen), ..rest],
-        lexer.Token(span, lexeme, Keyword(keyword))
-      -> [lexer.Token(span, lexeme, LKeyword(keyword)), ..rest]
-      _, _ -> [token, ..acc]
-    }
-  })
-  |> list.reverse
 }
 
 pub type ValueType(i) {

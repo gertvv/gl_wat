@@ -1,6 +1,5 @@
 import bigi
 import gl_wat as w
-import gleam/bit_array
 import gleam/float
 import gleam/int
 import gleam/list
@@ -20,17 +19,13 @@ pub fn basic_lexer_test() {
   let tokens = list.map(tokens, fn(token) { token.value })
   assert tokens
     == [
-      w.LParen,
-      w.Keyword("module"),
-      w.LParen,
-      w.Keyword("func"),
+      w.LKeyword("module"),
+      w.LKeyword("func"),
       w.Id("$0"),
-      w.LParen,
-      w.Keyword("result"),
+      w.LKeyword("result"),
       w.Keyword("i32"),
       w.RParen,
-      w.LParen,
-      w.Keyword("i32.const"),
+      w.LKeyword("i32.const"),
       w.Integer("0xA"),
       w.RParen,
       w.RParen,
@@ -1049,7 +1044,6 @@ fn errors_include(res: Result(r, List(nibble.DeadEnd(a, b))), str) {
 
 fn parse_func(str) {
   let assert Ok(tokens) = lex(str)
-  let tokens = w.simplify(tokens)
   nibble.run(tokens, w.only_module_parser())
   |> result.map(fn(p) { p.module })
   |> result.map(fn(mod) {
@@ -1073,12 +1067,11 @@ fn parse_func(str) {
 
 fn parse_module(str: String) {
   let assert Ok(tokens) = lex(str)
-  let tokens = w.simplify(tokens)
   nibble.run(tokens, w.only_module_parser()) |> result.map(fn(p) { p.module })
 }
 
 fn parse_and_resolve_module(src: String) {
-  let assert Ok(tokens) = lex(src) |> result.map(w.simplify)
+  let assert Ok(tokens) = lex(src)
   let assert Ok(w.ParsedModule(mod, ctx)) =
     nibble.run(tokens, w.only_module_parser())
   w.resolve_indices(mod, ctx)
