@@ -15,6 +15,8 @@ import gleam/option.{type Option, None, Some}
 import gleam/pair
 import gleam/result
 import gleam/string
+import gleam/time/duration
+import gleam/time/timestamp
 import nibble
 import nibble/lexer
 import simplifile
@@ -418,6 +420,9 @@ type TestContext {
     num_fail: Int,
     num_boom: Int,
     results: List(TestResult),
+    duration_lex: duration.Duration,
+    duration_parse: duration.Duration,
+    duration_run: duration.Duration,
   )
 }
 
@@ -450,10 +455,25 @@ fn new_test_context() {
     |> result.try(try_compile(store, _))
   let modules =
     dict.from_list([#("spectest", wasmex.Compiled(spectest, dict.new()))])
-  TestContext(store, dict.new(), None, None, modules, None, 0, 0, 0, 0, [])
+  TestContext(
+    store,
+    dict.new(),
+    None,
+    None,
+    modules,
+    None,
+    0,
+    0,
+    0,
+    0,
+    [],
+    duration.seconds(0),
+    duration.seconds(0),
+    duration.seconds(0),
+  )
 }
 
-const testsuite_dir = "spec/test/core/"
+pub const testsuite_dir = "spec/test/core/"
 
 const branch_name = "wasm-3.0"
 
@@ -529,6 +549,9 @@ pub fn main() {
         num_skip: ctx.num_skip + res.num_skip,
         num_fail: ctx.num_fail + res.num_fail,
         num_boom: ctx.num_boom + res.num_boom,
+        duration_lex: duration.add(ctx.duration_lex, res.duration_lex),
+        duration_parse: duration.add(ctx.duration_parse, res.duration_parse),
+        duration_run: duration.add(ctx.duration_run, res.duration_run),
       )
     })
 
@@ -541,6 +564,8 @@ pub fn main() {
         <> int.to_string(fail)
         <> "</p><p>"
         <> summary(total)
+        <> "</p><p>"
+        <> format_timings(total)
         <> "</p><table>"
         <> report
         <> "</table></html>",
@@ -588,15 +613,19 @@ fn run_wast_file(test_name) -> Result(TestContext, TestFileError(a)) {
   io.println("")
   io.println(test_name)
   io.println("")
+  let t0 = timestamp.system_time()
   let assert Ok(src) = simplifile.read(testsuite_dir <> test_name <> ".wast")
   use tokens <- result.try(
     lexer.run_advanced(src, w.Normal, w.lexer()) |> result.map_error(LexerError),
   )
   let tokens = w.simplify(tokens)
+  let t1 = timestamp.system_time()
   use test_cases <- result.try(
     nibble.run(tokens, wast_parser()) |> result.map_error(ParseError),
   )
+  let t2 = timestamp.system_time()
   let res = run_tests(test_cases)
+  let t3 = timestamp.system_time()
   io.println("")
   io.println(
     "Pass: "
@@ -608,6 +637,15 @@ fn run_wast_file(test_name) -> Result(TestContext, TestFileError(a)) {
     <> " Boom: "
     <> int.to_string(res.num_boom),
   )
+
+  let res =
+    TestContext(
+      ..res,
+      duration_lex: timestamp.difference(t0, t1),
+      duration_parse: timestamp.difference(t1, t2),
+      duration_run: timestamp.difference(t2, t3),
+    )
+  let timings = format_timings(res)
 
   let report =
     list.reverse(res.results)
@@ -651,12 +689,27 @@ fn run_wast_file(test_name) -> Result(TestContext, TestFileError(a)) {
         <> html_head
         <> "<body><p>"
         <> summary(res)
+        <> "</p><p>"
+        <> timings
         <> "</p><table>"
         <> "<tr><th></th><th>Expected</th><th>Actual</th></tr>"
         <> string.join(report, "\n")
         <> "</table></body></html>",
     )
   Ok(res)
+}
+
+fn format_timings(res: TestContext) -> String {
+  [
+    #("lex", res.duration_lex),
+    #("parse", res.duration_parse),
+    #("run", res.duration_run),
+  ]
+  |> list.map(fn(ival) {
+    let #(lbl, diff) = ival
+    lbl <> ": " <> int.to_string(duration.to_milliseconds(diff)) <> "ms"
+  })
+  |> string.join("; ")
 }
 
 fn summary(res: TestContext) -> String {
@@ -774,6 +827,10 @@ fn run_test_case(ctx, test_case) {
           | [Literal(LiteralF32(w.NaN(..)))]
           | [Literal(LiteralF32(w.Infinite(..)))]
           | [Literal(LiteralF64(w.Infinite(..)))]
+          | [Literal(LiteralF64(w.CanonNaN(..)))]
+          | [Literal(LiteralF32(w.CanonNaN(..)))]
+          | [Literal(LiteralF64(w.Finite(-0.0)))]
+          | [Literal(LiteralF32(w.Finite(-0.0)))]
           | [ExpectF32ArithmeticNaN]
           | [ExpectF32CanonicalNaN]
           | [ExpectF64ArithmeticNaN]

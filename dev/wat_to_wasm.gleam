@@ -286,7 +286,11 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
     t.If(label: _, block_type: bt) -> w.If(map_block_type(bt))
     t.Else(label: _) -> w.Else
     t.End(label: _) -> w.End
-    t.TryTable(..) -> todo
+    t.TryTable(label: _, block_type: bt, catch:) ->
+      w.TryTable(
+        block_type: map_block_type(bt),
+        catch: list.map(catch, map_catch),
+      )
     t.Branch(label_index:) -> w.Branch(label_index:)
     t.BranchIf(label_index:) -> w.BranchIf(label_index:)
     t.BranchTable(label_indices:, default_label_index:) ->
@@ -586,6 +590,15 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
   }
 }
 
+fn map_catch(catch: t.Catch(Int)) -> w.Catch {
+  case catch {
+    t.Catch(tag_index:, label_index:) -> w.Catch(tag_index:, label_index:)
+    t.CatchRef(tag_index:, label_index:) -> w.CatchRef(tag_index:, label_index:)
+    t.CatchAll(label_index:) -> w.CatchAll(label_index:)
+    t.CatchAllRef(label_index:) -> w.CatchAllRef(label_index:)
+  }
+}
+
 fn convert_float(value: t.FullFloat) -> ieee_float.IEEEFloat {
   case value {
     t.Finite(value:) -> ieee_float.finite(value)
@@ -593,7 +606,7 @@ fn convert_float(value: t.FullFloat) -> ieee_float.IEEEFloat {
     t.Infinite(sign: t.Negative) -> ieee_float.negative_infinity()
     t.CanonNaN(sign: t.Positive) -> ieee_float.nan()
     t.CanonNaN(sign: t.Negative) -> todo
-    t.NaN(sign:, payload:) -> todo
+    t.NaN(..) -> todo
   }
 }
 

@@ -70,33 +70,65 @@ pub fn lexer() {
   let assert Ok(id_re) = regexp.from_string("^[$]" <> idchar <> "+$")
   let assert Ok(name_id_re) = regexp.from_string("^[$]" <> strpat <> "$")
 
+  let normal_mode_lexers = [
+    separated_token(id_re, Id),
+    separated_token(name_id_re, Id),
+    separated_token(int_re, Integer),
+    separated_token(decfloat_re, Float),
+    separated_token(hexfloat_re, Float),
+    // TODO: worry about overlap between inf/nan and keywords?
+    separated_token(nanfloat_re, Float),
+    separated_token(keyword_re, Keyword),
+    separated_token(str_re, String),
+    lexer.custom(lparen_lexer),
+    lexer_keep(fn(lexeme, lookahead) {
+      case lexeme == "(" && lookahead != ";" {
+        True -> Ok(LParen)
+        False -> Error(Nil)
+      }
+    }),
+    lexer.token(")", RParen),
+    lexer.comment(";;", fn(_) { Nil }) |> lexer.ignore(),
+    lexer.custom(block_comment_start_lexer),
+    // TODO: annotations
+    // TODO: the spec's definition of whitespace
+    lexer.whitespace(Nil) |> lexer.ignore(),
+  ]
+
+  let block_comment_lexers = [
+    lexer.custom(block_comment_start_lexer),
+    lexer.custom(block_comment_end_lexer),
+    lexer.drop(drop_block_comment_content),
+  ]
+
   lexer.advanced(fn(mode) {
     case mode {
-      Normal -> [
-        separated_token(id_re, Id),
-        separated_token(name_id_re, Id),
-        separated_token(int_re, Integer),
-        separated_token(decfloat_re, Float),
-        separated_token(hexfloat_re, Float),
-        // TODO: worry about overlap between inf/nan and keywords?
-        separated_token(nanfloat_re, Float),
-        separated_token(keyword_re, Keyword),
-        separated_token(str_re, String),
-        lexer.symbol("(", "[^;]", LParen),
-        lexer.token(")", RParen),
-        lexer.comment(";;", fn(_) { Nil }) |> lexer.ignore(),
-        lexer.custom(block_comment_start_lexer),
-        // TODO: annotations
-        // TODO: the spec's definition of whitespace
-        lexer.whitespace(Nil) |> lexer.ignore(),
-      ]
-      BlockComment(..) -> [
-        lexer.custom(block_comment_start_lexer),
-        lexer.custom(block_comment_end_lexer),
-        lexer.drop(drop_block_comment_content),
-      ]
+      Normal -> normal_mode_lexers
+      BlockComment(..) -> block_comment_lexers
     }
   })
+}
+
+pub fn lexer_keep(
+  f: fn(String, String) -> Result(a, Nil),
+) -> lexer.Matcher(a, mode) {
+  lexer.custom(fn(mode, lexeme, lookahead) {
+    case f(lexeme, lookahead) {
+      Ok(res) -> lexer.Keep(res, mode)
+      Error(_) -> lexer.NoMatch
+    }
+  })
+}
+
+fn lparen_lexer(
+  _mode: Mode,
+  lexeme: String,
+  lookahead: String,
+) -> lexer.Match(Token, Mode) {
+  case lexeme == "(" && lookahead != ";" {
+    True -> lexer.Keep(LParen, Normal)
+    False -> lexer.NoMatch
+  }
 }
 
 fn block_comment_start_lexer(
@@ -332,9 +364,9 @@ fn string_lexer() {
 }
 
 fn is_separator(lookahead: String) {
-  // TODO: expand!
   lookahead == ""
   || lookahead == " "
+  || lookahead == "\t"
   || lookahead == "("
   || lookahead == ")"
   || lookahead == "\n"
@@ -346,7 +378,7 @@ fn separated_token(
   re: Regexp,
   token: fn(String) -> Token,
 ) -> lexer.Matcher(Token, mode) {
-  lexer.keep(fn(lexeme, lookahead) {
+  lexer_keep(fn(lexeme, lookahead) {
     case is_separator(lookahead) && regexp.check(re, lexeme) {
       True -> Ok(token(lexeme))
       False -> Error(Nil)
