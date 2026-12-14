@@ -7,7 +7,7 @@ import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
 import gleam/dict
-import gleam/erlang/process
+import gleam/dynamic
 import gleam/int
 import gleam/io
 import gleam/list
@@ -19,8 +19,8 @@ import gleam/time/duration
 import gleam/time/timestamp
 import nibble
 import nibble/lexer
+import run
 import simplifile
-import wasmex
 import wat_to_wasm
 
 pub type Literal {
@@ -409,12 +409,10 @@ type TestResult {
 
 type TestContext {
   TestContext(
-    store: wasmex.StoreOrCaller,
-    imports: dict.Dict(String, dict.Dict(String, wasmex.ImportSpec)),
-    module: Option(wasmex.Module),
+    imports: run.Imports,
+    module: Option(run.Module),
     module_id: Option(String),
-    modules: dict.Dict(String, wasmex.ModuleSpec),
-    instance: Option(process.Pid),
+    instance: Option(run.Instance),
     num_pass: Int,
     num_skip: Int,
     num_fail: Int,
@@ -433,7 +431,6 @@ type TestFileError(a) {
 }
 
 fn new_test_context() {
-  let assert Ok(store) = wasmex.new_store()
   let assert Ok(spectest) =
     {
       "(module\n"
@@ -453,15 +450,13 @@ fn new_test_context() {
       <> ")"
     }
     |> try_parse
-    |> result.try(try_compile(store, _))
-  let modules =
-    dict.from_list([#("spectest", wasmex.Compiled(spectest, dict.new()))])
+    |> result.try(try_compile)
+  let assert Ok(spectest) = run.instantiate(spectest, dict.new())
+  let assert Ok(imports) = run.exports_as_imports(spectest, "spectest")
   TestContext(
-    store,
-    dict.new(),
+    imports,
     None,
     None,
-    modules,
     None,
     0,
     0,
@@ -791,12 +786,12 @@ fn run_test_case(ctx, test_case) {
       }
     }
     AssertMalformed(line:, module: MalformedBinary(bytes), reason:) ->
-      case wasmex.compile(ctx.store, bytes) {
+      case run.load_wasm(bytes) {
         Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
         Error(_) -> done(ctx, Pass(line))
       }
     AssertInvalid(line:, module: InvalidBinary(bytes), reason:) ->
-      case wasmex.compile(ctx.store, bytes) {
+      case run.load_wasm(bytes) {
         Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
         Error(_) -> done(ctx, Pass(line))
       }
@@ -804,34 +799,30 @@ fn run_test_case(ctx, test_case) {
       done(ctx, Skip(line, reason: "invalid quoted module not supported"))
     AssertInvalid(line:, module: InvalidParsed(module), reason:) -> {
       // TODO: ideally don't ignore the expected reason
-      case try_compile(ctx.store, module) {
+      case try_compile(module) {
         Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
         Error(_) -> done(ctx, Pass(line))
       }
     }
     Module(line:, id:, module:) -> {
-      try_compile(ctx.store, module)
+      try_compile(module)
       |> handle_compilation_result(ctx, line, id)
     }
     ModuleBinary(line:, id:, module:) -> {
-      wasmex.compile(ctx.store, module)
+      run.load_wasm(module)
+      |> result.map_error(string.inspect)
       |> handle_compilation_result(ctx, line, id)
     }
     ModuleInstance(line:, instance_id:, module_id:) -> todo
     Register(line:, name:, id:) -> {
       use <- module_id_guard(line, id, ctx)
-      case ctx.module {
+      case register_instance(ctx, name) {
+        Ok(ctx) -> done(ctx, Pass(line))
+        Error(error) -> done(ctx, Boom(line, error))
+      }
+      case ctx.instance {
         Some(module) -> {
-          let ctx =
-            TestContext(
-              ..ctx,
-              modules: dict.insert(
-                ctx.modules,
-                name,
-                wasmex.Compiled(module, ctx.modules),
-              ),
-            )
-          done(ctx, Pass(line))
+          todo
         }
         None -> done(ctx, Fail(line, "module", "no module present to register"))
       }
@@ -884,17 +875,29 @@ fn run_test_case(ctx, test_case) {
   }
 }
 
+fn register_instance(
+  ctx: TestContext,
+  name: String,
+) -> Result(TestContext, String) {
+  use inst <- result.try(option.to_result(
+    ctx.instance,
+    "No current module instance",
+  ))
+  use imports <- result.map(
+    run.exports_as_imports(inst, name) |> result.map_error(run.describe_error),
+  )
+  TestContext(..ctx, imports: dict.merge(ctx.imports, imports))
+}
+
 fn handle_compilation_result(
-  res: Result(wasmex.Module, String),
+  res: Result(run.Module, String),
   ctx: TestContext,
   line,
   id,
 ) -> TestContext {
   case res {
     Ok(module) -> {
-      case
-        wasmex.start_link_compiled(ctx.store, module, ctx.imports, ctx.modules)
-      {
+      case run.instantiate(module, ctx.imports) {
         Ok(instance) -> {
           TestContext(
             ..done(ctx, Pass(line)),
@@ -905,7 +908,10 @@ fn handle_compilation_result(
         }
         Error(msg) ->
           TestContext(
-            ..done(ctx, Fail(line, "module", "wasmex: " <> msg)),
+            ..done(
+              ctx,
+              Fail(line, "module", "wasmex: " <> run.describe_error(msg)),
+            ),
             module: None,
           )
       }
@@ -1020,7 +1026,7 @@ fn try_parse(src: String) -> Result(w.ParsedModule, String) {
   nibble.run(tokens, w.module_parser()) |> result.map_error(string.inspect)
 }
 
-fn call_function(module: Option(process.Pid), invoke: Invoke) {
+fn call_function(module: Option(run.Instance), invoke: Invoke) {
   use instance <- result.try(option.to_result(
     module,
     "invoke without a current module",
@@ -1028,23 +1034,24 @@ fn call_function(module: Option(process.Pid), invoke: Invoke) {
 
   use args <- result.try(list.try_map(invoke.args, literal_to_wasmex_num))
 
-  wasmex.call_function(instance, invoke.name, args, 5)
+  run.call(instance, invoke.name, args)
+  |> result.map_error(run.describe_error)
 }
 
 fn expectation_to_wasmex_num(
   arg: Expectation,
-) -> Result(wasmex.Number, String) {
+) -> Result(dynamic.Dynamic, String) {
   case arg {
     Literal(lit) -> literal_to_wasmex_num(lit)
     _ -> Error("Unable to convert to number: " <> string.inspect(arg))
   }
 }
 
-fn literal_to_wasmex_num(arg: Literal) -> Result(wasmex.Number, String) {
+fn literal_to_wasmex_num(arg: Literal) -> Result(dynamic.Dynamic, String) {
   case arg {
     LiteralI32(val) ->
       Ok(
-        wasmex.NumInt(case val > wasm.int32_s_max {
+        dynamic.int(case val > wasm.int32_s_max {
           False -> val
           True -> val - wasm.int32_u_max - 1
         }),
@@ -1053,14 +1060,14 @@ fn literal_to_wasmex_num(arg: Literal) -> Result(wasmex.Number, String) {
       // safe on erlang
       let assert Ok(val) = bigi.to_int(val)
       Ok(
-        wasmex.NumInt(case val > wasm.int64_s_max {
+        dynamic.int(case val > wasm.int64_s_max {
           False -> val
           True -> val - wasm.int64_u_max - 1
         }),
       )
     }
-    LiteralF32(w.Finite(val)) -> Ok(wasmex.NumFloat(val))
-    LiteralF64(w.Finite(val)) -> Ok(wasmex.NumFloat(val))
+    LiteralF32(w.Finite(val)) -> Ok(dynamic.float(val))
+    LiteralF64(w.Finite(val)) -> Ok(dynamic.float(val))
     _ -> Error("Unable to convert to number: " <> string.inspect(arg))
   }
 }
@@ -1100,7 +1107,7 @@ fn print_result(result: TestResult) {
   }
 }
 
-fn try_compile(store: wasmex.StoreOrCaller, module: w.ParsedModule) {
+fn try_compile(module: w.ParsedModule) {
   let w.ParsedModule(module:, id_context:) = module
   w.resolve_indices(module, id_context)
   |> result.map_error(string.append("Resolve indices: ", _))
@@ -1113,5 +1120,7 @@ fn try_compile(store: wasmex.StoreOrCaller, module: w.ParsedModule) {
     |> result.map_error(string.inspect)
   })
   |> result.map(bytes_tree.to_bit_array)
-  |> result.try(wasmex.compile(store, _))
+  |> result.try(fn(bytes) {
+    run.load_wasm(bytes) |> result.map_error(string.inspect)
+  })
 }

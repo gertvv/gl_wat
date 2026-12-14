@@ -3,9 +3,9 @@ import gl_wasm/wasm
 import gl_wat as w
 import gleam/bytes_tree
 import gleam/io
-import gleam/result
 import nibble
 import nibble/lexer
+import run
 import simplifile
 import wast
 import wat_to_wasm
@@ -14,6 +14,7 @@ pub fn main() {
   case argv.load().arguments {
     [] -> compile()
     ["wast"] -> wast.main()
+    ["run"] -> run.main()
     _ -> io.println("Unknown command passed to gl_wat_dev")
   }
 }

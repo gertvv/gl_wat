@@ -1,4 +1,3 @@
-import gl_wasm/wasm
 import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
