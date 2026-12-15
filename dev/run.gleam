@@ -1,6 +1,7 @@
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/list
 import gleam/result
 import gleam/string
@@ -11,7 +12,28 @@ pub type Instance
 
 pub type LoadError
 
-pub type WasmError
+pub type TrapKind {
+  Unreachable
+  IntegerDivideByZero
+  IntegerOverflow
+  InvalidConversionToInteger
+  OutOfBoundsMemoryAccess
+  OutOfBoundsTableAccess
+  UndefinedElement
+  UninitializedElement
+  IndirectCallTypeMismatch
+  RuntimeStopped
+  IntraComponentCopy
+  // TODO: HostError
+}
+
+pub type WasmError {
+  Malformed(kind: Dynamic, message: String)
+  Invalid(kind: Dynamic, message: String)
+  Trap(kind: TrapKind, message: String)
+  Exhaustion(kind: Dynamic, message: String)
+  LinkError(kind: Dynamic, message: String)
+}
 
 pub type Extern
 
@@ -32,13 +54,13 @@ pub fn load_wat(src: String) -> Result(Module, LoadError) {
 @external(erlang, "wasm", "load")
 pub fn load_wasm(data: BitArray) -> Result(Module, LoadError)
 
-@external(erlang, "wasm", "instantiate")
+@external(erlang, "run_ffi", "instantiate")
 pub fn instantiate(
   module: Module,
   imports: Imports,
 ) -> Result(Instance, WasmError)
 
-@external(erlang, "wasm", "call")
+@external(erlang, "run_ffi", "call")
 pub fn call(
   instance: Instance,
   name: String,
@@ -48,11 +70,26 @@ pub fn call(
 @external(erlang, "wasm", "exports")
 pub fn exports(instance: Instance) -> Dict(String, Dynamic)
 
-@external(erlang, "wasm", "extern")
+@external(erlang, "run_ffi", "extern")
 pub fn extern(instance: Instance, name: String) -> Result(Extern, WasmError)
 
-@external(erlang, "wasm", "call")
+@external(erlang, "wasm", "destroy")
 pub fn destroy(instance: Instance) -> Nil
+
+@external(erlang, "wasm", "unload")
+pub fn unload(module: Module) -> Nil
+
+@external(erlang, "application", "set_env")
+fn set_env(application: atom.Atom, key: atom.Atom, value: Dynamic) -> Nil
+
+pub fn set_max_module_loads_per_second(value: Int) -> Nil {
+  echo set_env(
+    atom.create("wasm"),
+    atom.create("max_module_loads_per_second"),
+    dynamic.int(value),
+  )
+  Nil
+}
 
 pub fn describe_error(error: WasmError) -> String {
   string.inspect(error)

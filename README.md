@@ -31,6 +31,10 @@ Further documentation can be found at <https://hexdocs.pm/gl_wat>.
 ```sh
 gleam dev   # Run the above example
 gleam test  # Run the tests
+
+# Run the WASM testsuite
+# (expects the wasm-3.0 branch of the WASM spec repo at spec/)
+ERL_FLAGS="-config sys" gleam dev wast 
 ```
 
 ## Status

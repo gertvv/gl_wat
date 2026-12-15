@@ -409,6 +409,8 @@ type TestResult {
 
 type TestContext {
   TestContext(
+    modules: List(run.Module),
+    instances: List(run.Instance),
     imports: run.Imports,
     module: Option(run.Module),
     module_id: Option(String),
@@ -454,6 +456,8 @@ fn new_test_context() {
   let assert Ok(spectest) = run.instantiate(spectest, dict.new())
   let assert Ok(imports) = run.exports_as_imports(spectest, "spectest")
   TestContext(
+    [],
+    [],
     imports,
     None,
     None,
@@ -476,6 +480,7 @@ const branch_name = "wasm-3.0"
 const reports_dir = "reports/"
 
 pub fn main() {
+  run.set_max_module_loads_per_second(5000)
   let assert Ok(_) = simplifile.clear_directory(reports_dir)
   let assert Ok(files) = simplifile.get_files(testsuite_dir)
   let files =
@@ -768,12 +773,23 @@ fn result_name(res: TestResult) -> String {
 }
 
 fn run_tests(test_cases) {
-  list.fold(test_cases, new_test_context(), fn(ctx, test_case) {
-    case run_test_case(ctx, test_case) {
-      Ok(ctx) -> ctx
-      Error(ex) -> done(ctx, Boom(test_case.line, string.inspect(ex)))
-    }
-  })
+  let ctx =
+    list.fold(test_cases, new_test_context(), fn(ctx, test_case) {
+      case run_test_case(ctx, test_case) {
+        Ok(ctx) -> ctx
+        Error(ex) -> done(ctx, Boom(test_case.line, string.inspect(ex)))
+      }
+    })
+  list.each(ctx.instances, run.destroy)
+  list.each(ctx.modules, run.unload)
+  TestContext(
+    ..ctx,
+    imports: dict.new(),
+    instances: [],
+    modules: [],
+    instance: None,
+    module: None,
+  )
 }
 
 fn run_test_case(ctx, test_case) {
@@ -820,12 +836,6 @@ fn run_test_case(ctx, test_case) {
         Ok(ctx) -> done(ctx, Pass(line))
         Error(error) -> done(ctx, Boom(line, error))
       }
-      case ctx.instance {
-        Some(module) -> {
-          todo
-        }
-        None -> done(ctx, Fail(line, "module", "no module present to register"))
-      }
     }
     AssertReturn(line:, invoke:, expect:) -> {
       use <- module_id_guard(line, invoke.module_id, ctx)
@@ -845,7 +855,8 @@ fn run_test_case(ctx, test_case) {
               )
           }
         }
-        Error(e), _ | _, Error(e) -> done(ctx, Boom(line, e))
+        Error(e), _ -> done(ctx, Boom(line, describe_call_error(e)))
+        _, Error(e) -> done(ctx, Boom(line, e))
       }
     }
     AssertGet(..) -> todo
@@ -853,19 +864,24 @@ fn run_test_case(ctx, test_case) {
     AssertTrap(line:, invoke:, reason: _) -> {
       use <- module_id_guard(line, invoke.module_id, ctx)
       use <- invoke_types_guard(line, invoke, ctx)
-      assert_invoke_error(ctx, line, invoke, "trap", string.contains(
-        _,
-        "(wasm trap:",
-      ))
+      assert_trap(ctx, line, invoke)
     }
-    AssertTrapOnInit(line:, module:, reason:) -> todo
+    AssertTrapOnInit(line:, module:, reason:) -> {
+      case try_compile(module) {
+        Ok(bytes) ->
+          case run.instantiate(bytes, ctx.imports) {
+            Ok(_) -> done(ctx, Fail(line, "trap on init", "instantiated"))
+            Error(run.Trap(..)) -> done(ctx, Pass(line))
+            Error(e) ->
+              done(ctx, Fail(line, "trap on init", run.describe_error(e)))
+          }
+        Error(e) -> done(ctx, Boom(line, e))
+      }
+    }
     AssertExhaustion(line:, invoke:, reason:) -> {
       use <- module_id_guard(line, invoke.module_id, ctx)
       use <- invoke_types_guard(line, invoke, ctx)
-      assert_invoke_error(ctx, line, invoke, "exhaustion", string.contains(
-        _,
-        "(wasm trap: call stack exhausted)",
-      ))
+      assert_exhaustion(ctx, line, invoke)
     }
     AssertUnlinkable(line:, module:, reason:) -> todo
   }
@@ -873,6 +889,10 @@ fn run_test_case(ctx, test_case) {
     let _ = list.first(ctx.results) |> result.map(print_result)
     ctx
   }
+}
+
+fn describe_call_error(e: CallError) -> String {
+  string.inspect(e)
 }
 
 fn register_instance(
@@ -904,6 +924,8 @@ fn handle_compilation_result(
             module: Some(module),
             module_id: id,
             instance: Some(instance),
+            instances: [instance, ..ctx.instances],
+            modules: [module, ..ctx.modules],
           )
         }
         Error(msg) ->
@@ -913,22 +935,44 @@ fn handle_compilation_result(
               Fail(line, "module", "wasmex: " <> run.describe_error(msg)),
             ),
             module: None,
+            instance: None,
           )
       }
     }
     Error(msg) ->
-      TestContext(..done(ctx, Fail(line, "module", msg)), module: None)
+      TestContext(
+        ..done(ctx, Fail(line, "module", msg)),
+        module: None,
+        instance: None,
+      )
   }
 }
 
-fn assert_invoke_error(ctx, line, invoke: Invoke, expect, matcher) {
+fn assert_trap(ctx, line, invoke: Invoke) {
   use <- module_id_guard(line, invoke.module_id, ctx)
   case call_function(ctx.instance, invoke) {
-    Ok(actual) -> done(ctx, Fail(line, expect:, actual: string.inspect(actual)))
+    Ok(actual) ->
+      done(ctx, Fail(line, expect: "trap", actual: string.inspect(actual)))
     Error(e) ->
-      case matcher(e) {
-        True -> done(ctx, Pass(line))
-        False -> done(ctx, Boom(line, e))
+      case e {
+        WasmError(run.Trap(..)) -> done(ctx, Pass(line))
+        _ -> done(ctx, Boom(line, describe_call_error(e)))
+      }
+  }
+}
+
+fn assert_exhaustion(ctx, line, invoke: Invoke) {
+  use <- module_id_guard(line, invoke.module_id, ctx)
+  case call_function(ctx.instance, invoke) {
+    Ok(actual) ->
+      done(
+        ctx,
+        Fail(line, expect: "exhaustion", actual: string.inspect(actual)),
+      )
+    Error(e) ->
+      case e {
+        WasmError(run.Exhaustion(..)) -> done(ctx, Pass(line))
+        _ -> done(ctx, Boom(line, describe_call_error(e)))
       }
   }
 }
@@ -1026,16 +1070,23 @@ fn try_parse(src: String) -> Result(w.ParsedModule, String) {
   nibble.run(tokens, w.module_parser()) |> result.map_error(string.inspect)
 }
 
+type CallError {
+  WasmError(run.WasmError)
+  OtherError(String)
+}
+
 fn call_function(module: Option(run.Instance), invoke: Invoke) {
   use instance <- result.try(option.to_result(
     module,
-    "invoke without a current module",
+    OtherError("invoke without a current module"),
   ))
 
-  use args <- result.try(list.try_map(invoke.args, literal_to_wasmex_num))
+  use args <- result.try(
+    list.try_map(invoke.args, literal_to_wasmex_num)
+    |> result.map_error(OtherError),
+  )
 
-  run.call(instance, invoke.name, args)
-  |> result.map_error(run.describe_error)
+  run.call(instance, invoke.name, args) |> result.map_error(WasmError)
 }
 
 fn expectation_to_wasmex_num(
