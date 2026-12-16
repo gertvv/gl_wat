@@ -24,12 +24,8 @@ packages = [
   { name = "h2", version = "0.19.1", build_tools = ["rebar3"], requirements = [], otp_app = "h2", source = "hex", outer_checksum = "6ACEBCD21ED871B318C00BABA56AF4A43383E9053AC4446983C9A6EA65886C85" },
   { name = "ieee_float", version = "2.0.2", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "ieee_float", source = "hex", outer_checksum = "6F1121CC4CB4367F643ACA045F91CE45BC5485CAD5041E91735F925C3A078DEE" },
   { name = "iv", version = "1.4.4", build_tools = ["gleam"], requirements = ["gleam_stdlib", "gleam_yielder"], otp_app = "iv", source = "hex", outer_checksum = "938AEAA6FF30ECF1AA36CC766AC9EE5D4BD6F3C4EDECCE71D16F4FD14F36C41E" },
-  { name = "jason", version = "1.4.5", build_tools = ["mix"], requirements = ["decimal"], otp_app = "jason", source = "hex", outer_checksum = "B0C823996102BCD0239B3C2444EB00409B72F6A140C1950BC8B457D836B30684" },
   { name = "nibble", version = "1.1.5", build_tools = ["gleam"], requirements = ["gleam_regexp", "gleam_stdlib", "iv"], otp_app = "nibble", source = "hex", outer_checksum = "FD1A7DF8D88ECEA04E0D35F736C9274C7CDD50A10942F72FA45F55309F96F75F" },
-  { name = "rustler", version = "0.38.0", build_tools = ["mix"], requirements = ["jason"], otp_app = "rustler", source = "hex", outer_checksum = "704C03C1BF66BE12B031C5A389347B91C81C5CB819A24B068B0DE36FE4A5652A" },
-  { name = "rustler_precompiled", version = "0.10.1", build_tools = ["mix"], requirements = ["rustler"], otp_app = "rustler_precompiled", source = "hex", outer_checksum = "0EFA66BC2A4206AEC64A2C422CA0B1D69BDC411C7B359EC928FEB889357B4ABB" },
   { name = "simplifile", version = "2.7.0", build_tools = ["gleam"], requirements = ["filepath", "gleam_stdlib"], otp_app = "simplifile", source = "hex", outer_checksum = "A2727627B063E87351934C7F7F008F2D1FDB16F6DE0B8C79F9E46459CFC9C164" },
-  { name = "wasmex", version = "0.18.1", build_tools = ["mix"], requirements = ["rustler", "rustler_precompiled"], otp_app = "wasmex", source = "hex", outer_checksum = "CA36B6650C797A4AC86362494A884EB8D4E89279147938BF21A0082CDEF39E20" },
 ]
 
 [requirements]
@@ -47,4 +43,3 @@ gleeunit = { version = ">= 1.0.0 and < 2.0.0" }
 ieee_float = { version = ">= 2.0.2 and < 3.0.0" }
 nibble = { version = ">= 1.1.5" }
 simplifile = { version = ">= 2.7.0 and < 3.0.0" }
-wasmex = { version = ">= 0.18.1 and < 1.0.0" }
