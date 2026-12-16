@@ -152,7 +152,7 @@ pub fn lexer() {
   ]
 
   let normal_mode_lexers = [
-    separated_token(id_re, Id),
+    separated_token(id_re, fn(id) { Id(string.drop_start(id, 1)) }),
     separated_token(int_re, Integer),
     separated_token(decfloat_re, Float),
     separated_token(hexfloat_re, Float),

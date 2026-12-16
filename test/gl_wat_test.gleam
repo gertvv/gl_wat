@@ -21,7 +21,7 @@ pub fn basic_lexer_test() {
     == [
       w.LKeyword("module"),
       w.LKeyword("func"),
-      w.Id("$0"),
+      w.Id("0"),
       w.LKeyword("result"),
       w.Keyword("i32"),
       w.RParen,
@@ -126,26 +126,26 @@ pub fn str_lexer_test() {
 }
 
 pub fn id_lexer_test() {
-  assert_lex_self_as("$id", w.Id)
-  assert_lex_self_as("$info+test@example.com", w.Id)
-  assert_lex_self_as("$a/b#c\\d|c^$", w.Id)
-  assert_lex_self_as("$\"\"", w.Id)
-  assert_lex_self_as("$\"\\u{0x263a}\"", w.Id)
+  assert_lex_as("$id", w.Id("id"))
+  assert_lex_as("$info+test@example.com", w.Id("info+test@example.com"))
+  assert_lex_as("$a/b#c\\d|c^$", w.Id("a/b#c\\d|c^$"))
+  assert_lex_as("$\"\"", w.Id(""))
+  assert_lex_as("$\"\\u{263a}\"", w.Id("\u{263a}"))
 }
 
 pub fn comment_lexer_test() {
   let assert Ok(tokens) = lex("\"test\"  ;; some \"other\" (thing)\n$0")
   let tokens = list.map(tokens, fn(token) { token.value })
-  assert tokens == [w.String(<<"test">>), w.Id("$0")]
+  assert tokens == [w.String(<<"test">>), w.Id("0")]
 }
 
 pub fn block_comment_lexer_test() {
   let assert Ok(tokens) = lex("\"test\"  (; some \"other\" (thing);)$0")
   let tokens = list.map(tokens, fn(token) { token.value })
-  assert tokens == [w.String(<<"test">>), w.Id("$0")]
+  assert tokens == [w.String(<<"test">>), w.Id("0")]
   let assert Ok(tokens) = lex("$a (; (; $b ;) ;) $c")
   let tokens = list.map(tokens, fn(token) { token.value })
-  assert tokens == [w.Id("$a"), w.Id("$c")]
+  assert tokens == [w.Id("a"), w.Id("c")]
 }
 
 pub fn parse_func_empty_test() {
@@ -181,7 +181,7 @@ pub fn parse_func_two_params_test() {
 }
 
 pub fn parse_func_param_with_id_test() {
-  let assert Ok(w.Function(params: [w.Param(Some("$n"), w.I64)], ..)) =
+  let assert Ok(w.Function(params: [w.Param(Some("n"), w.I64)], ..)) =
     parse_func("(func (param $n i64))")
 
   let assert Error(_) = parse_func("(func (param $n i64 i64))")
@@ -215,20 +215,20 @@ pub fn parse_func_mixed_locals_test() {
 }
 
 pub fn parse_func_with_id_test() {
-  let assert Ok(w.Function(id: Some("$f"), ..)) = parse_func("(func $f)")
+  let assert Ok(w.Function(id: Some("f"), ..)) = parse_func("(func $f)")
 
-  let assert Ok(w.Function(id: Some("$f"), results: [w.I32], ..)) =
+  let assert Ok(w.Function(id: Some("f"), results: [w.I32], ..)) =
     parse_func("(func $f (result i32))")
 }
 
 pub fn parse_func_with_local_test() {
-  let assert Ok(w.Function(locals: [w.Param(Some("$i"), w.I32)], ..)) =
+  let assert Ok(w.Function(locals: [w.Param(Some("i"), w.I32)], ..)) =
     parse_func("(func (local $i i32))")
 }
 
 pub fn parse_func_with_two_locals_test() {
   let assert Ok(w.Function(
-    locals: [w.Param(Some("$i"), w.I32), w.Param(Some("$j"), w.I32)],
+    locals: [w.Param(Some("i"), w.I32), w.Param(Some("j"), w.I32)],
     ..,
   )) = parse_func("(func (local $i i32) (local $j i32))")
 
@@ -244,7 +244,7 @@ pub fn parse_func_with_type_test() {
   let assert Ok(w.Function(type_: w.IndexInt(3), ..)) =
     parse_func("(func (type 3))")
 
-  let assert Ok(w.Function(type_: w.IndexId("$ft"), ..)) =
+  let assert Ok(w.Function(type_: w.IndexId("ft"), ..)) =
     parse_func("(func (type $ft))")
 
   let assert Error(_) = parse_func("(func (type 3 4))")
@@ -284,13 +284,13 @@ pub fn parse_func_tricky_i64_const_test() {
 }
 
 pub fn parse_func_instr_immediate_arg_test() {
-  let assert Ok(w.Function(expr: [w.LocalGet(w.IndexId("$n"))], ..)) =
+  let assert Ok(w.Function(expr: [w.LocalGet(w.IndexId("n"))], ..)) =
     parse_func("(func (local.get $n))")
 }
 
 pub fn parse_func_instr_folded_arg_test() {
   let assert Ok(w.Function(
-    expr: [w.LocalGet(w.IndexId("$m")), w.LocalSet(w.IndexId("$n"))],
+    expr: [w.LocalGet(w.IndexId("m")), w.LocalSet(w.IndexId("n"))],
     ..,
   )) = parse_func("(func (local.set $n (local.get $m)))")
 }
@@ -312,7 +312,7 @@ pub fn parse_empty_block_test() {
 
 pub fn parse_block_result_test() {
   let assert Ok(w.Function(
-    expr: [w.Block(Some("$b"), w.BlockResult(w.I32)), w.End(None)],
+    expr: [w.Block(Some("b"), w.BlockResult(w.I32)), w.End(None)],
     ..,
   )) = parse_func("(func (block $b (result i32)))")
 }
@@ -321,7 +321,7 @@ pub fn parse_block_multiple_results_test() {
   let assert Ok(w.Function(
     expr: [
       w.Block(
-        Some("$b"),
+        Some("b"),
         w.BlockTypeUse(
           w.IndexImplicit(w.ImplicitFunc([], [w.I32, w.F32])),
           [],
@@ -338,7 +338,7 @@ pub fn parse_block_params_test() {
   let assert Ok(w.Function(
     expr: [
       w.Block(
-        Some("$b"),
+        Some("b"),
         w.BlockTypeUse(
           w.IndexImplicit(w.ImplicitFunc([w.I32, w.I32], [w.F32])),
           [w.Param(None, w.I32), w.Param(None, w.I32)],
@@ -404,11 +404,11 @@ pub fn if_no_else_test() {
 pub fn if_else_flat_test() {
   let assert Ok(w.Function(
     expr: [
-      w.If(Some("$a"), w.BlockResult(w.I32)),
+      w.If(Some("a"), w.BlockResult(w.I32)),
       w.I32Const(3),
-      w.Else(Some("$a")),
+      w.Else(Some("a")),
       w.I32Const(4),
-      w.End(Some("$a")),
+      w.End(Some("a")),
     ],
     ..,
   )) =
@@ -434,7 +434,7 @@ pub fn call_indirect_test() {
   let assert Ok(w.Function(
     expr: [
       w.I32Const(0),
-      w.CallIndirect(w.IndexInt(0), w.IndexId("$t"), [w.I32, w.I32], [w.I32]),
+      w.CallIndirect(w.IndexInt(0), w.IndexId("t"), [w.I32, w.I32], [w.I32]),
     ],
     ..,
   )) =
@@ -447,7 +447,7 @@ pub fn flat_call_indirect_test() {
   let assert Ok(w.Function(
     expr: [
       w.I32Const(0),
-      w.CallIndirect(w.IndexInt(0), w.IndexId("$t"), [w.I32, w.I32], [w.I32]),
+      w.CallIndirect(w.IndexInt(0), w.IndexId("t"), [w.I32, w.I32], [w.I32]),
       w.I32Const(1),
       w.I32Const(2),
     ],
@@ -468,14 +468,14 @@ pub fn select_test() {
 }
 
 pub fn parse_module_test() {
-  let assert Ok(w.Module(Some("$mod"), functions: [], ..)) =
+  let assert Ok(w.Module(Some("mod"), functions: [], ..)) =
     parse_module("(module $mod)")
 }
 
 pub fn parse_module_global_test() {
   let assert Ok(w.Module(
     globals: [
-      w.Global(Some("$g"), w.Mutable, w.I32, [w.I32Const(1)]),
+      w.Global(Some("g"), w.Mutable, w.I32, [w.I32Const(1)]),
       w.Global(None, w.Immutable, w.I64, [w.I64Const(i64)]),
     ],
     ..,
@@ -499,18 +499,12 @@ pub fn parse_module_type_test() {
     types: [
       w.RecType([
         w.TypeDef(
-          id: Some("$s"),
+          id: Some("s"),
           sub: w.Final,
           super: [],
           def: w.Struct([
-            w.Field(
-              id: Some("$a"),
-              field_type: w.ValueField(w.Immutable, w.I32),
-            ),
-            w.Field(
-              id: Some("$b"),
-              field_type: w.ValueField(w.Immutable, w.F32),
-            ),
+            w.Field(id: Some("a"), field_type: w.ValueField(w.Immutable, w.I32)),
+            w.Field(id: Some("b"), field_type: w.ValueField(w.Immutable, w.F32)),
           ]),
         ),
       ]),
@@ -549,7 +543,7 @@ pub fn parse_module_memory_test() {
 
 pub fn parse_module_memory_with_data_test() {
   let assert Ok(w.Module(
-    memories: [w.Memory(Some("$d"), w.Address32, w.Limits(lo, Some(hi)))],
+    memories: [w.Memory(Some("d"), w.Address32, w.Limits(lo, Some(hi)))],
     datas: [
       w.ActiveData(None, <<"hello there">>, w.IndexInt(0), [w.I32Const(0)]),
     ],
@@ -563,7 +557,7 @@ pub fn parse_module_second_memory_with_data_test() {
   let assert Ok(w.Module(
     memories: [
       w.Memory(None, w.Address64, w.Limits(lo1, None)),
-      w.Memory(Some("$d"), w.Address32, w.Limits(lo2, Some(hi2))),
+      w.Memory(Some("d"), w.Address32, w.Limits(lo2, Some(hi2))),
     ],
     datas: [
       w.ActiveData(None, <<"hello there">>, w.IndexInt(1), [w.I32Const(0)]),
@@ -581,7 +575,7 @@ pub fn parse_module_memory_inline_import_export_test() {
       w.ImportMemory(
         module_name: "mod",
         import_name: "imp",
-        id: Some("$mem"),
+        id: Some("mem"),
         address_type: w.Address32,
         limits: w.Limits(lo, Some(hi)),
       ),
@@ -607,7 +601,7 @@ pub fn parse_module_table_test() {
   let assert Ok(w.Module(
     tables: [
       w.Table(
-        Some("$t"),
+        Some("t"),
         w.Address32,
         w.Limits(lo, None),
         w.Nullable(w.HeapAny),
@@ -627,7 +621,7 @@ pub fn parse_module_table_initializer_test() {
         w.Address64,
         w.Limits(lo, Some(hi)),
         w.NonNull(w.HeapFunc),
-        [w.RefFunc(w.IndexId("$f"))],
+        [w.RefFunc(w.IndexId("f"))],
       ),
     ],
     ..,
@@ -652,7 +646,7 @@ pub fn parse_module_table_inline_elem_test() {
       w.ActiveElement(
         None,
         w.NonNull(w.HeapFunc),
-        [[w.RefFunc(w.IndexId("$f"))], [w.RefFunc(w.IndexId("$g"))]],
+        [[w.RefFunc(w.IndexId("f"))], [w.RefFunc(w.IndexId("g"))]],
         w.IndexInt(1),
         [w.I32Const(0)],
       ),
@@ -673,7 +667,7 @@ pub fn parse_module_table_inline_import_export_test() {
       w.ImportTable(
         module_name: "mod",
         import_name: "imp",
-        id: Some("$tbl"),
+        id: Some("tbl"),
         address_type: w.Address32,
         limits: w.Limits(lo, Some(hi)),
         ref_type: w.Nullable(w.HeapFunc),
@@ -726,9 +720,9 @@ pub fn parse_module_declarative_element_test() {
   let assert Ok(w.Module(
     elements: [
       w.DeclarativeElement(
-        id: Some("$e"),
+        id: Some("e"),
         ref_type: w.NonNull(w.HeapFunc),
-        elems: [[w.RefFunc(w.IndexId("$f"))], [w.RefFunc(w.IndexId("$g"))]],
+        elems: [[w.RefFunc(w.IndexId("f"))], [w.RefFunc(w.IndexId("g"))]],
       ),
     ],
     ..,
@@ -761,7 +755,7 @@ pub fn parse_module_legacy_active_element_test() {
 }
 
 pub fn parse_module_start_function_test() {
-  let assert Ok(w.Module(start: Some(w.Start(w.IndexId("$start"))), ..)) =
+  let assert Ok(w.Module(start: Some(w.Start(w.IndexId("start"))), ..)) =
     parse_module("(start $start)")
   let assert Error(_) = parse_module("(start $start) (start $again)")
 }
@@ -770,7 +764,7 @@ pub fn parse_module_exports_test() {
   let assert Ok(w.Module(
     exports: [
       w.ExportMemory("mem", w.IndexInt(0)),
-      w.ExportFunction("fn", w.IndexId("$f")),
+      w.ExportFunction("fn", w.IndexId("f")),
     ],
     ..,
   )) = parse_module("(export \"mem\" (memory 0)) (export \"fn\" (func $f))")
@@ -785,7 +779,7 @@ pub fn parse_module_tags_test() {
     ],
     tags: [
       w.Tag(
-        Some("$t"),
+        Some("t"),
         w.IndexImplicit(w.ImplicitFunc([w.I32], [])),
         [w.Param(None, w.I32)],
         [],
@@ -820,12 +814,12 @@ pub fn parse_module_global_inline_import_test() {
 pub fn resolve_func_ids_test() {
   let assert Ok(w.Module(
     functions: [
-      w.Function(id: Some("$f"), expr: [w.Call(1)], ..),
-      w.Function(id: Some("$g"), expr: [w.Call(0)], ..),
+      w.Function(id: Some("f"), expr: [w.Call(1)], ..),
+      w.Function(id: Some("g"), expr: [w.Call(0)], ..),
     ],
     ..,
   )) = parse_and_resolve_module("(func $f (call $g)) (func $g (call $f))")
-  let assert Error("function not found: $g") =
+  let assert Error("function not found: g") =
     parse_and_resolve_module("(func $f (call $g))")
 }
 
@@ -837,7 +831,7 @@ pub fn parse_module_func_implicit_type_matches_existing_test() {
           id: None,
           sub: w.Final,
           super: [],
-          def: w.Func([w.Param(Some("$x"), w.I32)], [w.I32]),
+          def: w.Func([w.Param(Some("x"), w.I32)], [w.I32]),
         ),
       ]),
     ],
@@ -888,8 +882,8 @@ pub fn resolve_branch_ids_test() {
     functions: [
       w.Function(
         expr: [
-          w.Loop(Some("$outer"), w.BlockEmpty),
-          w.Block(Some("$inner"), w.BlockEmpty),
+          w.Loop(Some("outer"), w.BlockEmpty),
+          w.Block(Some("inner"), w.BlockEmpty),
           w.Branch(1),
           w.Branch(0),
           w.End(None),
@@ -923,10 +917,10 @@ pub fn resolve_block_implicit_type_test() {
       w.Function(
         expr: [
           w.Block(
-            Some("$b"),
+            Some("b"),
             w.BlockTypeUse(
               idx,
-              [w.Param(Some("$a"), w.I32), w.Param(Some("$b"), w.I32)],
+              [w.Param(Some("a"), w.I32), w.Param(Some("b"), w.I32)],
               [w.F32],
             ),
           ),
@@ -962,7 +956,7 @@ pub fn resolve_nested_block_implicit_type_test() {
       w.Function(
         expr: [
           w.Block(
-            Some("$b"),
+            Some("b"),
             w.BlockTypeUse(
               idx0,
               [w.Param(None, w.I32), w.Param(None, w.I32)],
@@ -970,7 +964,7 @@ pub fn resolve_nested_block_implicit_type_test() {
             ),
           ),
           w.Loop(
-            Some("$l"),
+            Some("l"),
             w.BlockTypeUse(
               idx1,
               [w.Param(None, w.F32), w.Param(None, w.F32)],
@@ -1022,11 +1016,6 @@ pub fn module_tag_exports_test() {
       w.ExportTag("t2", w.IndexInt(2)),
       w.ExportTag("t3", w.IndexInt(3)),
     ]
-}
-
-fn assert_lex_self_as(input, fun) {
-  let assert Ok([token]) = lex(input)
-  assert token.value == fun(input)
 }
 
 fn assert_lex_as(input, expect) {
