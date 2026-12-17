@@ -23,7 +23,6 @@ pub type Token {
   Float(String)
   String(BitArray)
   Id(String)
-  // Reserved
 }
 
 const idchar = "[0-9A-Za-z!#$%&'*+-\\./:<=>?@\\\\^_`|~]"
@@ -260,13 +259,20 @@ fn drop_block_comment_content(lexeme: String, lookahead: String) -> Bool {
   }
 }
 
+fn canon_n(t: FloatType) {
+  case t {
+    Float32 -> f32_canon_n
+    Float64 -> f64_canon_n
+  }
+}
+
 /// Parse a WebAssembly Text float representation
-fn parse_float(str: String) -> Result(FullFloat, String) {
+fn parse_float(str: String, t: FloatType) -> Result(FullFloat, String) {
   case str {
     "+inf" | "inf" -> Ok(Infinite(Positive))
     "-inf" -> Ok(Infinite(Negative))
-    "+nan" | "nan" -> Ok(CanonNaN(Positive))
-    "-nan" -> Ok(CanonNaN(Negative))
+    "+nan" | "nan" -> Ok(NaN(Positive, canon_n(t)))
+    "-nan" -> Ok(NaN(Negative, canon_n(t)))
     "+nan:" <> val | "-nan:" <> val | "nan:" <> val -> {
       use val <- result.map(
         parse_int(val) |> result.replace_error("Invalid float: " <> str),
@@ -286,7 +292,6 @@ pub fn float_to_string(f: FullFloat) {
   case f {
     Finite(value:) -> float.to_string(value)
     Infinite(sign:) -> sign_to_string(sign) <> "inf"
-    CanonNaN(sign:) -> sign_to_string(sign) <> "nan"
     NaN(sign:, payload:) ->
       sign_to_string(sign) <> "nan:0x" <> int.to_base16(payload)
   }
@@ -538,12 +543,19 @@ pub type Sign {
 pub type FullFloat {
   Finite(value: Float)
   Infinite(sign: Sign)
-  /// A canonical NaN value has a payload of 2^{signif(N)-1}
-  CanonNaN(sign: Sign)
   /// The payload is stored in the mantissa bits.
   /// An F32 allows 23 bits of payload, an F64 allows 52 bits.
   NaN(sign: Sign, payload: Int)
 }
+
+pub type FloatType {
+  Float32
+  Float64
+}
+
+pub const f32_canon_n = 0x400_000
+
+pub const f64_canon_n = 0x8_000_000_000_000
 
 pub type Instruction(i) {
   // Control instructions
@@ -2411,8 +2423,8 @@ fn basic_instr_parser(
     // numeric instructions
     "i32.const" -> one_arg_parser(int32_parser(), I32Const) |> m
     "i64.const" -> one_arg_parser(int64_parser(), I64Const) |> m
-    "f32.const" -> one_arg_parser(float_parser(), F32Const) |> m
-    "f64.const" -> one_arg_parser(float_parser(), F64Const) |> m
+    "f32.const" -> one_arg_parser(float_parser(Float32), F32Const) |> m
+    "f64.const" -> one_arg_parser(float_parser(Float64), F64Const) |> m
     "i32.eqz" -> r(I32EqZ)
     "i32.eq" -> r(I32Eq)
     "i32.ne" -> r(I32NE)
@@ -2833,11 +2845,11 @@ fn int_parser() -> nibble.Parser(String, Token, a) {
   }
 }
 
-pub fn float_parser() -> nibble.Parser(FullFloat, Token, a) {
+pub fn float_parser(ft: FloatType) -> nibble.Parser(FullFloat, Token, a) {
   use t <- nibble.do(nibble.any())
   case t {
     Float(str) | Integer(str) ->
-      case parse_float(str) {
+      case parse_float(str, ft) {
         Ok(val) -> nibble.return(val)
         Error(err) -> nibble.fail(err)
       }

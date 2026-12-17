@@ -1,3 +1,4 @@
+import gl_wat
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
@@ -60,12 +61,18 @@ pub fn instantiate(
   imports: Imports,
 ) -> Result(Instance, WasmError)
 
+pub type Value {
+  Int(Int)
+  Float(gl_wat.FullFloat)
+  Other(Dynamic)
+}
+
 @external(erlang, "run_ffi", "call")
 pub fn call(
   instance: Instance,
   name: String,
-  args: List(Dynamic),
-) -> Result(List(Dynamic), WasmError)
+  args: List(Value),
+) -> Result(List(Value), WasmError)
 
 @external(erlang, "wasm", "exports")
 pub fn exports(instance: Instance) -> Dict(String, Dynamic)
@@ -129,12 +136,10 @@ pub fn main() {
     ",
     )
   let assert Ok(ins_a) = instantiate(mod_a, dict.new())
-  let assert Ok([val]) = call(ins_a, "add", [dynamic.int(3), dynamic.int(4)])
-  assert Ok(7) == decode.run(val, decode.int)
+  assert Ok([Int(7)]) == call(ins_a, "add", [Int(3), Int(4)])
   let assert Ok(imports) = exports_as_imports(ins_a, "mod")
   let assert Ok(ins_s) = instantiate(mod_s, imports)
-  let assert Ok([val]) = call(ins_s, "sub", [dynamic.int(3), dynamic.int(4)])
-  assert Ok(-1) == decode.run(val, decode.int)
+  assert Ok([Int(-1)]) == call(ins_s, "sub", [Int(3), Int(4)])
   echo "OK!"
-  echo Nil
+  Nil
 }

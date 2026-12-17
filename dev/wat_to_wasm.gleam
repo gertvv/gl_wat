@@ -604,8 +604,6 @@ fn convert_float(value: t.FullFloat) -> ieee_float.IEEEFloat {
     t.Finite(value:) -> ieee_float.finite(value)
     t.Infinite(sign: t.Positive) -> ieee_float.positive_infinity()
     t.Infinite(sign: t.Negative) -> ieee_float.negative_infinity()
-    t.CanonNaN(sign: t.Positive) -> ieee_float.nan()
-    t.CanonNaN(sign: t.Negative) -> todo
     t.NaN(..) -> todo
   }
 }

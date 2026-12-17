@@ -7,7 +7,6 @@ import gleam/bit_array
 import gleam/bool
 import gleam/bytes_tree
 import gleam/dict
-import gleam/dynamic
 import gleam/int
 import gleam/io
 import gleam/list
@@ -341,7 +340,9 @@ fn expectation_parser() -> nibble.Parser(Expectation, w.Token, a) {
               |> nibble.replace(ExpectF32CanonicalNaN),
             nibble.token(w.Float("nan:arithmetic"))
               |> nibble.replace(ExpectF32ArithmeticNaN),
-            w.float_parser() |> nibble.map(LiteralF32) |> nibble.map(Literal),
+            w.float_parser(w.Float32)
+              |> nibble.map(LiteralF32)
+              |> nibble.map(Literal),
           ]),
         )
         use _ <- nibble.do(nibble.token(w.RParen))
@@ -355,7 +356,9 @@ fn expectation_parser() -> nibble.Parser(Expectation, w.Token, a) {
               |> nibble.replace(ExpectF64CanonicalNaN),
             nibble.token(w.Float("nan:arithmetic"))
               |> nibble.replace(ExpectF64ArithmeticNaN),
-            w.float_parser() |> nibble.map(LiteralF64) |> nibble.map(Literal),
+            w.float_parser(w.Float64)
+              |> nibble.map(LiteralF64)
+              |> nibble.map(Literal),
           ]),
         )
         use _ <- nibble.do(nibble.token(w.RParen))
@@ -839,31 +842,40 @@ fn run_test_case(ctx, test_case) {
     }
     AssertReturn(line:, invoke:, expect:) -> {
       use <- module_id_guard(line, invoke.module_id, ctx)
-      use <- invoke_types_guard(line, invoke, ctx)
-      use <- expect_guard(line, expect, ctx)
-      case
-        call_function(ctx.instance, invoke),
-        list.try_map(expect, expectation_to_wasmex_num)
-      {
-        Ok(actual), Ok(expect) -> {
-          case expect == actual {
-            True -> done(ctx, Pass(line))
-            False ->
-              done(
-                ctx,
-                Fail(line, string.inspect(expect), string.inspect(actual)),
-              )
+      case call_function(ctx.instance, invoke) {
+        Ok(actual) -> {
+          let res =
+            list.zip(actual, expect)
+            |> list.try_fold(Nil, fn(_, p) {
+              let #(actual, expect) = p
+              case expect {
+                Literal(expect) ->
+                  case Ok(actual) == literal_to_wasm_num(expect) {
+                    True -> Ok(Nil)
+                    False ->
+                      Error(#(string.inspect(expect), string.inspect(actual)))
+                  }
+                TypeExpectation(_) -> todo
+                ExpectF32CanonicalNaN -> expect_nan(actual, w.f32_canon_n, True)
+                ExpectF32ArithmeticNaN ->
+                  expect_nan(actual, w.f32_canon_n, False)
+                ExpectF64CanonicalNaN -> expect_nan(actual, w.f64_canon_n, True)
+                ExpectF64ArithmeticNaN ->
+                  expect_nan(actual, w.f64_canon_n, False)
+              }
+            })
+          case res {
+            Ok(_) -> done(ctx, Pass(line))
+            Error(#(expect, actual)) -> done(ctx, Fail(line, expect, actual))
           }
         }
-        Error(e), _ -> done(ctx, Boom(line, describe_call_error(e)))
-        _, Error(e) -> done(ctx, Boom(line, e))
+        Error(e) -> done(ctx, Boom(line, describe_call_error(e)))
       }
     }
     AssertGet(..) -> todo
     AssertException(line:, invoke:) -> todo
     AssertTrap(line:, invoke:, reason: _) -> {
       use <- module_id_guard(line, invoke.module_id, ctx)
-      use <- invoke_types_guard(line, invoke, ctx)
       assert_trap(ctx, line, invoke)
     }
     AssertTrapOnInit(line:, module:, reason:) -> {
@@ -880,7 +892,6 @@ fn run_test_case(ctx, test_case) {
     }
     AssertExhaustion(line:, invoke:, reason:) -> {
       use <- module_id_guard(line, invoke.module_id, ctx)
-      use <- invoke_types_guard(line, invoke, ctx)
       assert_exhaustion(ctx, line, invoke)
     }
     AssertUnlinkable(line:, module:, reason:) -> todo
@@ -888,6 +899,41 @@ fn run_test_case(ctx, test_case) {
   |> fn(ctx) {
     let _ = list.first(ctx.results) |> result.map(print_result)
     ctx
+  }
+}
+
+fn expect_nan(
+  actual: run.Value,
+  canon_n: Int,
+  is_canon: Bool,
+) -> Result(Nil, #(String, String)) {
+  let match = case actual {
+    run.Float(w.NaN(sign: _, payload:)) -> {
+      case is_canon {
+        True ->
+          // canonical nan
+          payload == canon_n
+        False ->
+          // arithmetic nan
+          payload >= canon_n && payload < 2 * canon_n
+      }
+    }
+    _ -> False
+  }
+  case match {
+    True -> Ok(Nil)
+    False ->
+      #(
+        "NaN(_, "
+          <> case is_canon {
+          True -> "== "
+          False -> ">= "
+        }
+          <> int.to_string(canon_n)
+          <> ")",
+        string.inspect(actual),
+      )
+      |> Error
   }
 }
 
@@ -932,7 +978,7 @@ fn handle_compilation_result(
           TestContext(
             ..done(
               ctx,
-              Fail(line, "module", "wasmex: " <> run.describe_error(msg)),
+              Fail(line, "module", "exec: " <> run.describe_error(msg)),
             ),
             module: None,
             instance: None,
@@ -1001,67 +1047,6 @@ fn module_id_guard(
   )
 }
 
-fn invoke_types_guard(
-  line: Int,
-  invoke: Invoke,
-  ctx: TestContext,
-  callback: fn() -> TestContext,
-) -> TestContext {
-  let danger =
-    list.fold(invoke.args, False, fn(acc, arg) {
-      case is_unsafe_literal(arg) {
-        False -> acc
-        True -> True
-      }
-    })
-  bool.guard(
-    danger,
-    done(ctx, Skip(line:, reason: "Arguments can not be passed to Wasmex")),
-    callback,
-  )
-}
-
-fn is_unsafe_literal(literal: Literal) {
-  case literal {
-    LiteralI32(_) -> False
-    LiteralI64(_) -> False
-    LiteralF32(w.Finite(-0.0)) | LiteralF64(w.Finite(-0.0)) -> True
-    LiteralF32(w.Finite(_)) | LiteralF64(w.Finite(_)) -> False
-    LiteralF32(_) | LiteralF64(_) -> True
-    LiteralNullUnspecified -> True
-    LiteralNull(_) -> True
-    LiteralRef(_, _) -> True
-  }
-}
-
-fn expect_guard(
-  line: Int,
-  expect: List(Expectation),
-  ctx: TestContext,
-  callback: fn() -> TestContext,
-) -> TestContext {
-  let danger =
-    list.fold(expect, False, fn(acc, expect) {
-      case expect {
-        Literal(literal) ->
-          case is_unsafe_literal(literal) {
-            False -> acc
-            True -> True
-          }
-        TypeExpectation(_) -> True
-        ExpectF32CanonicalNaN -> True
-        ExpectF32ArithmeticNaN -> True
-        ExpectF64CanonicalNaN -> True
-        ExpectF64ArithmeticNaN -> True
-      }
-    })
-  bool.guard(
-    danger,
-    done(ctx, Skip(line:, reason: "Skipping due to unsafe return type")),
-    callback,
-  )
-}
-
 fn try_parse(src: String) -> Result(w.ParsedModule, String) {
   use tokens <- result.try(
     lexer.run_advanced(src, w.Normal, w.lexer())
@@ -1082,27 +1067,18 @@ fn call_function(module: Option(run.Instance), invoke: Invoke) {
   ))
 
   use args <- result.try(
-    list.try_map(invoke.args, literal_to_wasmex_num)
+    list.try_map(invoke.args, literal_to_wasm_num)
     |> result.map_error(OtherError),
   )
 
   run.call(instance, invoke.name, args) |> result.map_error(WasmError)
 }
 
-fn expectation_to_wasmex_num(
-  arg: Expectation,
-) -> Result(dynamic.Dynamic, String) {
-  case arg {
-    Literal(lit) -> literal_to_wasmex_num(lit)
-    _ -> Error("Unable to convert to number: " <> string.inspect(arg))
-  }
-}
-
-fn literal_to_wasmex_num(arg: Literal) -> Result(dynamic.Dynamic, String) {
+fn literal_to_wasm_num(arg: Literal) -> Result(run.Value, String) {
   case arg {
     LiteralI32(val) ->
       Ok(
-        dynamic.int(case val > wasm.int32_s_max {
+        run.Int(case val > wasm.int32_s_max {
           False -> val
           True -> val - wasm.int32_u_max - 1
         }),
@@ -1111,14 +1087,14 @@ fn literal_to_wasmex_num(arg: Literal) -> Result(dynamic.Dynamic, String) {
       // safe on erlang
       let assert Ok(val) = bigi.to_int(val)
       Ok(
-        dynamic.int(case val > wasm.int64_s_max {
+        run.Int(case val > wasm.int64_s_max {
           False -> val
           True -> val - wasm.int64_u_max - 1
         }),
       )
     }
-    LiteralF32(w.Finite(val)) -> Ok(dynamic.float(val))
-    LiteralF64(w.Finite(val)) -> Ok(dynamic.float(val))
+    LiteralF32(val) -> Ok(run.Float(val))
+    LiteralF64(val) -> Ok(run.Float(val))
     _ -> Error("Unable to convert to number: " <> string.inspect(arg))
   }
 }
