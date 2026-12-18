@@ -430,6 +430,19 @@ pub fn br_on_cast_test() {
   )) = parse_func("(func br_on_cast 1 anyref (ref null 0))")
 }
 
+pub fn br_on_cast_fail_test() {
+  let assert Ok(w.Function(
+    expr: [
+      w.BranchOnCastFail(
+        w.IndexInt(1),
+        w.Nullable(w.HeapAny),
+        w.Nullable(w.HeapIndex(w.IndexInt(0))),
+      ),
+    ],
+    ..,
+  )) = parse_func("(func br_on_cast_fail 1 anyref (ref null 0))")
+}
+
 pub fn call_indirect_test() {
   let assert Ok(w.Function(
     expr: [

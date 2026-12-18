@@ -3394,7 +3394,7 @@ fn resolve_ids_instr(
       use label_index <- result.try(resolve_label(label_index, ctx))
       use from_ref_type <- result.try(resolve_ids_ref_type(from_ref_type, ctx))
       use to_ref_type <- result.map(resolve_ids_ref_type(to_ref_type, ctx))
-      BranchOnCast(label_index:, from_ref_type:, to_ref_type:)
+      BranchOnCastFail(label_index:, from_ref_type:, to_ref_type:)
     }
     RefNull(heap_type:) ->
       result.map(resolve_ids_heap_type(heap_type, ctx), RefNull)

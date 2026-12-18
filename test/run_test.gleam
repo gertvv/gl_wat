@@ -29,5 +29,5 @@ pub fn run_gc_test() {
       "(type $a (array (mut i8))) (func (export \"a\") (result (ref $a)) (i32.const 32) (array.new_default $a))",
     )
   let assert Ok(inst) = run.instantiate(mod, dict.new())
-  echo run.call(inst, "a", [])
+  let assert Ok([run.HeapRef(_)]) = run.call(inst, "a", [])
 }
