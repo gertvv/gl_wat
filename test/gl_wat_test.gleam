@@ -117,7 +117,7 @@ pub fn str_lexer_test() {
   assert_lex_as("\"Hello\\tWorld\"", w.String(<<"Hello\tWorld">>))
   assert_lex_as("\"Hello\\\"World\"", w.String(<<"Hello\"World">>))
   assert_lex_as("\"Hello\\\\World\"", w.String(<<"Hello\\World">>))
-  assert_lex_as("\"\\u{7F_A2}\"", w.String(<<0x7f, 0xa2>>))
+  assert_lex_as("\"\\u{7F_A2}\"", w.String(<<"\u{7fa2}">>))
   assert_lex_as("\"\\5c\\00\"", w.String(<<0x5c, 0x00>>))
   assert_lex_as(
     "\"(func) (import \\\"\\\" \\\"\\\" (func))\"",

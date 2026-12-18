@@ -115,13 +115,18 @@ pub fn lexer() {
       // \u{<hexnum>}
       case regexp.check(char_ucp_re, lexeme), mode {
         True, StringMode(data, f) -> {
-          let assert Ok(bytes) =
+          let assert Ok(cp) =
             lexeme
             |> string.drop_start(3)
             |> string.drop_end(1)
             |> string.replace("_", "")
-            |> bit_array.base16_decode
-          lexer.Drop(StringMode(bytes_tree.append(data, bytes), f))
+            |> int.base_parse(16)
+            |> result.try(string.utf_codepoint)
+          let str = string.from_utf_codepoints([cp])
+          lexer.Drop(StringMode(
+            bytes_tree.append(data, bit_array.from_string(str)),
+            f,
+          ))
         }
         _, _ -> lexer.NoMatch
       }
