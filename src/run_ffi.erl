@@ -31,6 +31,11 @@ to_wasm(Val) ->
     {float, {infinite, negative}} -> neg_infinity;
     {float, {na_n, positive, Payload}} -> {nan, 0, Payload};
     {float, {na_n, negative, Payload}} -> {nan, 1, Payload};
+    {func_ref, Id, Idx} -> {funcref, Id, Idx};
+    {extern_ref, Idx} -> {externref, Idx};
+    {heap_ref, Idx} -> {objref, Idx};
+    {i31, N} -> {i31, N};
+    null -> null;
     {other, X} -> X
   end.
 
@@ -44,6 +49,11 @@ from_wasm(Val) ->
         neg_infinity -> {float, {infinite, negative}};
         {nan, 0, Payload} -> {float, {na_n, positive, Payload}};
         {nan, 1, Payload} -> {float, {na_n, negative, Payload}};
+        {funcref, Id, Idx} -> {func_ref, Id, Idx};
+        {externref, Idx} -> {extern_ref, Idx};
+        {objref, Idx} -> {heap_ref, Idx};
+        {i31, N} -> {i31, N};
+        null -> null;
         X -> {other, X}
       end
     end

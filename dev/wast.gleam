@@ -848,19 +848,46 @@ fn run_test_case(ctx, test_case) {
             list.zip(actual, expect)
             |> list.try_fold(Nil, fn(_, p) {
               let #(actual, expect) = p
-              case expect {
-                Literal(expect) ->
-                  case Ok(actual) == literal_to_wasm_num(expect) {
+              let error = fn() {
+                Error(#(string.inspect(expect), string.inspect(actual)))
+              }
+              case expect, actual {
+                Literal(expect), _ ->
+                  case Ok(actual) == literal_to_wasm_value(expect) {
                     True -> Ok(Nil)
                     False ->
                       Error(#(string.inspect(expect), string.inspect(actual)))
                   }
-                TypeExpectation(_) -> todo
-                ExpectF32CanonicalNaN -> expect_nan(actual, w.f32_canon_n, True)
-                ExpectF32ArithmeticNaN ->
+                TypeExpectation(_), run.Null -> Ok(Nil)
+                TypeExpectation(RefFunc), run.FuncRef(_, _) -> Ok(Nil)
+                TypeExpectation(RefFunc), _ -> error()
+                TypeExpectation(RefArray), run.HeapRef(_) -> Ok(Nil)
+                TypeExpectation(RefArray), _ -> error()
+                TypeExpectation(RefStruct), run.HeapRef(_) -> Ok(Nil)
+                TypeExpectation(RefStruct), _ -> error()
+                TypeExpectation(RefI31), run.I31(_) -> Ok(Nil)
+                TypeExpectation(RefI31), _ -> Ok(Nil)
+                TypeExpectation(RefEq), run.HeapRef(_) -> Ok(Nil)
+                TypeExpectation(RefEq), run.I31(_) -> Ok(Nil)
+                TypeExpectation(RefEq), _ -> Ok(Nil)
+                // TODO: RefAny also covers internalized extern values
+                TypeExpectation(RefAny), run.HeapRef(_) -> Ok(Nil)
+                TypeExpectation(RefAny), run.I31(_) -> Ok(Nil)
+                TypeExpectation(RefAny), _ -> Ok(Nil)
+                TypeExpectation(RefExn), _ -> todo
+                TypeExpectation(RefNone), _ -> todo
+                TypeExpectation(RefNoFunc), _ -> todo
+                TypeExpectation(RefNoExtern), _ -> todo
+                TypeExpectation(RefNoExn), _ -> todo
+                TypeExpectation(RefExtern), _ -> todo
+                TypeExpectation(RefHost), _ -> todo
+                ExpectF32CanonicalNaN, _ ->
+                  expect_nan(actual, w.f32_canon_n, True)
+                ExpectF32ArithmeticNaN, _ ->
                   expect_nan(actual, w.f32_canon_n, False)
-                ExpectF64CanonicalNaN -> expect_nan(actual, w.f64_canon_n, True)
-                ExpectF64ArithmeticNaN ->
+                ExpectF64CanonicalNaN, _ ->
+                  expect_nan(actual, w.f64_canon_n, True)
+                ExpectF64ArithmeticNaN, _ ->
                   expect_nan(actual, w.f64_canon_n, False)
               }
             })
@@ -873,7 +900,10 @@ fn run_test_case(ctx, test_case) {
       }
     }
     AssertGet(..) -> todo
-    AssertException(line:, invoke:) -> todo
+    AssertException(line:, invoke:) -> {
+      use <- module_id_guard(line, invoke.module_id, ctx)
+      assert_exception(ctx, line, invoke)
+    }
     AssertTrap(line:, invoke:, reason: _) -> {
       use <- module_id_guard(line, invoke.module_id, ctx)
       assert_trap(ctx, line, invoke)
@@ -994,6 +1024,15 @@ fn handle_compilation_result(
   }
 }
 
+fn assert_exception(ctx, line, invoke: Invoke) {
+  use <- module_id_guard(line, invoke.module_id, ctx)
+  case call_function(ctx.instance, invoke) {
+    Ok(actual) ->
+      done(ctx, Fail(line, expect: "exception", actual: string.inspect(actual)))
+    Error(e) -> todo as string.inspect(e)
+  }
+}
+
 fn assert_trap(ctx, line, invoke: Invoke) {
   use <- module_id_guard(line, invoke.module_id, ctx)
   case call_function(ctx.instance, invoke) {
@@ -1067,14 +1106,14 @@ fn call_function(module: Option(run.Instance), invoke: Invoke) {
   ))
 
   use args <- result.try(
-    list.try_map(invoke.args, literal_to_wasm_num)
+    list.try_map(invoke.args, literal_to_wasm_value)
     |> result.map_error(OtherError),
   )
 
   run.call(instance, invoke.name, args) |> result.map_error(WasmError)
 }
 
-fn literal_to_wasm_num(arg: Literal) -> Result(run.Value, String) {
+fn literal_to_wasm_value(arg: Literal) -> Result(run.Value, String) {
   case arg {
     LiteralI32(val) ->
       Ok(
@@ -1095,7 +1134,10 @@ fn literal_to_wasm_num(arg: Literal) -> Result(run.Value, String) {
     }
     LiteralF32(val) -> Ok(run.Float(val))
     LiteralF64(val) -> Ok(run.Float(val))
-    _ -> Error("Unable to convert to number: " <> string.inspect(arg))
+    LiteralNullUnspecified -> Ok(run.Null)
+    LiteralNull(_) -> Ok(run.Null)
+    LiteralRef(RefExtern, i) -> Ok(run.ExternRef(i))
+    LiteralRef(_, _) -> Error("Unable to convert: " <> string.inspect(arg))
   }
 }
 

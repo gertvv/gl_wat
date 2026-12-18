@@ -1550,7 +1550,7 @@ fn element_parser(ctx: ParseContext) {
     {
       // declarative element
       use _ <- nibble.do(nibble.token(Keyword("declare")))
-      use #(ref_type, impl, elems) <- nibble.do(elem_list_parser(False, ctx))
+      use #(ref_type, impl, elems) <- nibble.do(elem_list_parser(None, ctx))
       use _ <- nibble.do(nibble.token(RParen))
       nibble.return(
         ParseReturn(impl, [
@@ -1560,7 +1560,7 @@ fn element_parser(ctx: ParseContext) {
     },
     {
       // passive element
-      use #(ref_type, impl, elems) <- nibble.do(elem_list_parser(False, ctx))
+      use #(ref_type, impl, elems) <- nibble.do(elem_list_parser(None, ctx))
       use _ <- nibble.do(nibble.token(RParen))
       nibble.return(
         ParseReturn(impl, [
@@ -1574,7 +1574,10 @@ fn element_parser(ctx: ParseContext) {
       use ExprReturn(impl: impl1, instr: offset) <- nibble.do(offset_parser(ctx))
       // if table use is omitted, the func keyword can be omitted as well
       use #(ref_type, impl2, elems) <- nibble.do(elem_list_parser(
-        option.is_none(table_index),
+        case table_index {
+          Some(_) -> None
+          None -> Some(NonNull(HeapFunc))
+        },
         ctx,
       ))
       use _ <- nibble.do(nibble.token(RParen))
@@ -1634,8 +1637,9 @@ fn table_parser(ctx: ParseContext) {
           // inline elem case
           use ref_type <- nibble.do(ref_type_parser())
           use _ <- nibble.do(nibble.token(LKeyword("elem")))
+          // TODO: is passing the ref_type here correct, or a hack?
           use #(elem_ref_type, impl, elems) <- nibble.do(elem_list_parser(
-            True,
+            Some(ref_type),
             ctx,
           ))
           let n = list.length(elems)
@@ -1706,7 +1710,7 @@ fn table_type_parser() -> nibble.Parser(
 }
 
 fn elem_list_parser(
-  omit_func: Bool,
+  implicit_ref_type: Option(RefType(Index)),
   ctx: ParseContext,
 ) -> nibble.Parser(
   #(RefType(Index), List(ImplicitFunc), List(List(Instruction(Index)))),
@@ -1739,16 +1743,18 @@ fn elem_list_parser(
       // function indices case
       // for backwards compatibility, if the table use is omitted in an active element section, the 'func' keyword can
       // be omitted as well
-      use _ <- nibble.do(case omit_func {
-        True ->
-          nibble.token(Keyword("func"))
+      let func_parser =
+        nibble.token(Keyword("func")) |> nibble.replace(NonNull(HeapFunc))
+      use ref_type <- nibble.do(case implicit_ref_type {
+        Some(ref_type) ->
+          func_parser
           |> nibble.optional
-          |> nibble.map(option.unwrap(_, Nil))
-        False -> nibble.token(Keyword("func"))
+          |> nibble.map(option.unwrap(_, ref_type))
+        None -> func_parser
       })
       use indices <- nibble.do(nibble.many(index_parser()))
       let items = list.map(indices, fn(index) { [RefFunc(index)] })
-      nibble.return(#(NonNull(HeapFunc), [], items))
+      nibble.return(#(ref_type, [], items))
     },
   ])
 }

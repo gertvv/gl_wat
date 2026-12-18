@@ -599,12 +599,13 @@ fn map_catch(catch: t.Catch(Int)) -> w.Catch {
   }
 }
 
-fn convert_float(value: t.FullFloat) -> ieee_float.IEEEFloat {
+fn convert_float(value: t.FullFloat) -> w.WasmFloat {
   case value {
-    t.Finite(value:) -> ieee_float.finite(value)
-    t.Infinite(sign: t.Positive) -> ieee_float.positive_infinity()
-    t.Infinite(sign: t.Negative) -> ieee_float.negative_infinity()
-    t.NaN(..) -> todo
+    t.Finite(value:) -> w.Finite(value)
+    t.Infinite(sign: t.Positive) -> w.Infinity(w.Positive)
+    t.Infinite(sign: t.Negative) -> w.Infinity(w.Negative)
+    t.NaN(sign: t.Positive, payload:) -> w.NaN(w.Positive, payload)
+    t.NaN(sign: t.Negative, payload:) -> w.NaN(w.Negative, payload)
   }
 }
 

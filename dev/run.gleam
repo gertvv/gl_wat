@@ -61,9 +61,16 @@ pub fn instantiate(
   imports: Imports,
 ) -> Result(Instance, WasmError)
 
+pub type InstanceId
+
 pub type Value {
   Int(Int)
   Float(gl_wat.FullFloat)
+  FuncRef(InstanceId, Int)
+  ExternRef(Int)
+  HeapRef(Int)
+  I31(Int)
+  Null
   Other(Dynamic)
 }
 
