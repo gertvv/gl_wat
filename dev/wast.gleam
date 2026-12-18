@@ -861,26 +861,30 @@ fn run_test_case(ctx, test_case) {
                 TypeExpectation(_), run.Null -> Ok(Nil)
                 TypeExpectation(RefFunc), run.FuncRef(_, _) -> Ok(Nil)
                 TypeExpectation(RefFunc), _ -> error()
-                TypeExpectation(RefArray), run.HeapRef(_) -> Ok(Nil)
+                TypeExpectation(RefArray), run.Heap(run.Agg(_)) -> Ok(Nil)
+                TypeExpectation(RefArray), run.Extern(run.Agg(_)) -> Ok(Nil)
                 TypeExpectation(RefArray), _ -> error()
-                TypeExpectation(RefStruct), run.HeapRef(_) -> Ok(Nil)
+                TypeExpectation(RefStruct), run.Heap(run.Agg(_)) -> Ok(Nil)
+                TypeExpectation(RefStruct), run.Extern(run.Agg(_)) -> Ok(Nil)
                 TypeExpectation(RefStruct), _ -> error()
-                TypeExpectation(RefI31), run.I31(_) -> Ok(Nil)
-                TypeExpectation(RefI31), _ -> Ok(Nil)
-                TypeExpectation(RefEq), run.HeapRef(_) -> Ok(Nil)
-                TypeExpectation(RefEq), run.I31(_) -> Ok(Nil)
-                TypeExpectation(RefEq), _ -> Ok(Nil)
+                TypeExpectation(RefI31), run.Heap(run.I31(_)) -> Ok(Nil)
+                TypeExpectation(RefI31), _ -> error()
+                TypeExpectation(RefEq), run.Heap(run.Agg(_)) -> Ok(Nil)
+                TypeExpectation(RefEq), run.Heap(run.I31(_)) -> Ok(Nil)
+                TypeExpectation(RefEq), _ -> error()
                 // TODO: RefAny also covers internalized extern values
-                TypeExpectation(RefAny), run.HeapRef(_) -> Ok(Nil)
-                TypeExpectation(RefAny), run.I31(_) -> Ok(Nil)
-                TypeExpectation(RefAny), _ -> Ok(Nil)
+                TypeExpectation(RefAny), run.Heap(_) -> Ok(Nil)
+                TypeExpectation(RefAny), _ -> error()
                 TypeExpectation(RefExn), _ -> todo
                 TypeExpectation(RefNone), _ -> todo
                 TypeExpectation(RefNoFunc), _ -> todo
                 TypeExpectation(RefNoExtern), _ -> todo
                 TypeExpectation(RefNoExn), _ -> todo
-                TypeExpectation(RefExtern), _ -> todo
-                TypeExpectation(RefHost), _ -> todo
+                TypeExpectation(RefExtern), run.ExternRef(_) -> Ok(Nil)
+                TypeExpectation(RefExtern), run.Extern(_) -> Ok(Nil)
+                TypeExpectation(RefExtern), _ -> error()
+                TypeExpectation(RefHost), run.Extern(run.Host(_)) -> Ok(Nil)
+                TypeExpectation(RefHost), _ -> error()
                 ExpectF32CanonicalNaN, _ ->
                   expect_nan(actual, w.f32_canon_n, True)
                 ExpectF32ArithmeticNaN, _ ->
@@ -924,7 +928,18 @@ fn run_test_case(ctx, test_case) {
       use <- module_id_guard(line, invoke.module_id, ctx)
       assert_exhaustion(ctx, line, invoke)
     }
-    AssertUnlinkable(line:, module:, reason:) -> todo
+    AssertUnlinkable(line:, module:, reason:) -> {
+      case try_compile(module) {
+        Ok(bytes) ->
+          case run.instantiate(bytes, ctx.imports) {
+            Ok(_) -> done(ctx, Fail(line, "unlinkable", "instantiated"))
+            Error(run.Link(..)) -> done(ctx, Pass(line))
+            Error(e) ->
+              done(ctx, Fail(line, "unlinkable", run.describe_error(e)))
+          }
+        Error(e) -> done(ctx, Boom(line, e))
+      }
+    }
   }
   |> fn(ctx) {
     let _ = list.first(ctx.results) |> result.map(print_result)
@@ -1029,7 +1044,9 @@ fn assert_exception(ctx, line, invoke: Invoke) {
   case call_function(ctx.instance, invoke) {
     Ok(actual) ->
       done(ctx, Fail(line, expect: "exception", actual: string.inspect(actual)))
-    Error(e) -> todo as string.inspect(e)
+    Error(WasmError(run.Trap(run.UncaughtException, _))) ->
+      done(ctx, Pass(line))
+    Error(e) -> done(ctx, Boom(line, describe_call_error(e)))
   }
 }
 
@@ -1137,6 +1154,7 @@ fn literal_to_wasm_value(arg: Literal) -> Result(run.Value, String) {
     LiteralNullUnspecified -> Ok(run.Null)
     LiteralNull(_) -> Ok(run.Null)
     LiteralRef(RefExtern, i) -> Ok(run.ExternRef(i))
+    LiteralRef(RefHost, i) -> Ok(run.Heap(run.Host(i)))
     LiteralRef(_, _) -> Error("Unable to convert: " <> string.inspect(arg))
   }
 }

@@ -1,7 +1,6 @@
 import gl_wat
 import gleam/dict.{type Dict}
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/list
 import gleam/result
@@ -25,6 +24,7 @@ pub type TrapKind {
   IndirectCallTypeMismatch
   RuntimeStopped
   IntraComponentCopy
+  UncaughtException
   // TODO: HostError
 }
 
@@ -33,7 +33,7 @@ pub type WasmError {
   Invalid(kind: Dynamic, message: String)
   Trap(kind: TrapKind, message: String)
   Exhaustion(kind: Dynamic, message: String)
-  LinkError(kind: Dynamic, message: String)
+  Link(kind: Dynamic, message: String)
 }
 
 pub type Extern
@@ -63,13 +63,26 @@ pub fn instantiate(
 
 pub type InstanceId
 
+/// Values on the GC heap.
+pub type Ref {
+  /// An I31 value.
+  I31(Int)
+  /// A reference to an aggregate type value.
+  Agg(Int)
+  /// A reference to an extern converted to any.
+  Host(Int)
+}
+
 pub type Value {
   Int(Int)
   Float(gl_wat.FullFloat)
   FuncRef(InstanceId, Int)
+  /// An extern, a handle to something held by the host, opaque to WASM
   ExternRef(Int)
-  HeapRef(Int)
-  I31(Int)
+  /// A reference to something on the GC heap
+  Heap(Ref)
+  /// A reference to something on the GC heap, converted to extern
+  Extern(Ref)
   Null
   Other(Dynamic)
 }

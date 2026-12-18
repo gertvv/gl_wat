@@ -417,6 +417,22 @@ pub fn if_else_flat_test() {
     )
 }
 
+pub fn try_table_test() {
+  let assert Ok(w.Function(
+    expr: [
+      w.TryTable(
+        None,
+        w.BlockEmpty,
+        [w.Catch(tag_index: w.IndexId("e"), label_index: w.IndexId("h"))],
+      ),
+      w.I32Const(0),
+      w.Call(w.IndexId("f")),
+      w.End(None),
+    ],
+    ..,
+  )) = parse_func("(func (try_table (catch $e $h) (i32.const 0) (call $f)))")
+}
+
 pub fn br_on_cast_test() {
   let assert Ok(w.Function(
     expr: [

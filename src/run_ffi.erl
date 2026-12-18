@@ -33,8 +33,13 @@ to_wasm(Val) ->
     {float, {na_n, negative, Payload}} -> {nan, 1, Payload};
     {func_ref, Id, Idx} -> {funcref, Id, Idx};
     {extern_ref, Idx} -> {externref, Idx};
-    {heap_ref, Idx} -> {objref, Idx};
-    {i31, N} -> {i31, N};
+    {heap, {host, Idx}} -> {internal, {externref, Idx}};
+    {heap, {agg, Idx}} -> {objref, Idx};
+    {heap, {i31, N}} -> {i31, N};
+    %% TODO: not great that there's two ways to represent this
+    {extern, {host, Idx}} -> {externref, Idx};
+    {extern, {agg, Idx}} -> {extern, {objref, Idx}};
+    {extern, {i31, N}} -> {extern, {i31, N}};
     null -> null;
     {other, X} -> X
   end.
@@ -51,8 +56,11 @@ from_wasm(Val) ->
         {nan, 1, Payload} -> {float, {na_n, negative, Payload}};
         {funcref, Id, Idx} -> {func_ref, Id, Idx};
         {externref, Idx} -> {extern_ref, Idx};
-        {objref, Idx} -> {heap_ref, Idx};
-        {i31, N} -> {i31, N};
+        {internal, {externref, Idx}} -> {heap, {host, Idx}};
+        {objref, Idx} -> {heap, {agg, Idx}};
+        {i31, N} -> {heap, {i31, N}};
+        {extern, {objref, Idx}} -> {extern, {agg, Idx}};
+        {extern, {i31, N}} -> {extern, {i31, N}};
         null -> null;
         X -> {other, X}
       end

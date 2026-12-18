@@ -2581,7 +2581,7 @@ fn basic_instr_parser(
       use _ <- nibble.do(nibble.token(RParen))
       nibble.return(expr)
     }
-    LKeyword("block") | LKeyword("loop") -> {
+    LKeyword("block") | LKeyword("loop") | LKeyword("try_table") -> {
       // folded blocks have nested instructions, not arguments
       let ExprReturn(impl: impl1, instr: expr) = expr
       use ExprReturn(impl: impl2, instr:) <- nibble.do(expr_parser(ctx))
@@ -3307,7 +3307,10 @@ fn resolve_ids_expr(expr: List(Instruction(Index)), ctx: IdContext) {
     let #(ctx, instrs) = acc
     use instr <- result.map(resolve_ids_instr(instr, ctx))
     let ctx = case instr {
-      Block(label:, ..) | Loop(label:, ..) | If(label:, ..) ->
+      Block(label:, ..)
+      | Loop(label:, ..)
+      | If(label:, ..)
+      | TryTable(label:, ..) ->
         IdContext(..ctx, labels: [option.unwrap(label, ""), ..ctx.labels])
       End(..) -> IdContext(..ctx, labels: list.drop(ctx.labels, 1))
       _ -> ctx
