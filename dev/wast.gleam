@@ -507,23 +507,15 @@ pub fn main() {
     })
 
   let ignored =
-    [
-      #("memory_grow", "requires module instances"),
-      #("multi-memory/imports4", "requires module instances"),
-      #("table_grow", "requires module instances"),
-      #("memory", "requires too large memory"),
-      #("table", "requires too large table"),
-      #("linking", "crashes for some reason"),
-      ..list.filter_map(files, fn(name) {
-        case
-          string.starts_with(name, "simd/")
-          || string.starts_with(name, "relaxed-simd/")
-        {
-          True -> Ok(#(name, "SIMD not supported"))
-          False -> Error(Nil)
-        }
-      })
-    ]
+    list.filter_map(files, fn(name) {
+      case
+        string.starts_with(name, "simd/")
+        || string.starts_with(name, "relaxed-simd/")
+      {
+        True -> Ok(#(name, "SIMD not supported"))
+        False -> Error(Nil)
+      }
+    })
     |> dict.from_list
 
   let results =
