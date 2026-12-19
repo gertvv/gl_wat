@@ -1,5 +1,5 @@
 -module(run_ffi).
--export([call/3, instantiate/2, extern/2]).
+-export([call/3, get_global/2, instantiate/2, extern/2]).
 
 instantiate(Module, Imports) ->
   case wasm:instantiate(Module, Imports) of
@@ -9,6 +9,12 @@ instantiate(Module, Imports) ->
 
 call(Instance, Name, Args) ->
   case wasm:call(Instance, Name, lists:map(fun to_wasm/1, Args)) of
+    {ok, Results} -> {ok, lists:map(fun from_wasm/1, Results)};
+    {error, Error} -> {error, map_error(Error)}
+  end.
+
+get_global(Instance, Name) ->
+  case wasm:get_global(Instance, Name) of
     {ok, Results} -> {ok, lists:map(fun from_wasm/1, Results)};
     {error, Error} -> {error, map_error(Error)}
   end.

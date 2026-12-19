@@ -7,7 +7,6 @@ import gleam/option.{type Option, None}
 import gleam/pair
 import gleam/result
 import gleam/string
-import ieee_float
 
 pub fn memory_output_stream() {
   w.OutputStream(

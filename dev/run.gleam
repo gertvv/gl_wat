@@ -94,6 +94,12 @@ pub fn call(
   args: List(Value),
 ) -> Result(List(Value), WasmError)
 
+@external(erlang, "run_ffi", "get_global")
+pub fn get_global(
+  instance: Instance,
+  name: String,
+) -> Result(List(Value), WasmError)
+
 @external(erlang, "wasm", "exports")
 pub fn exports(instance: Instance) -> Dict(String, Dynamic)
 

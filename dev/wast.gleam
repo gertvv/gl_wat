@@ -4,9 +4,8 @@ import filepath
 import gl_wasm/wasm
 import gl_wat as w
 import gleam/bit_array
-import gleam/bool
 import gleam/bytes_tree
-import gleam/dict
+import gleam/dict.{type Dict}
 import gleam/int
 import gleam/io
 import gleam/list
@@ -88,11 +87,16 @@ pub type InvalidModule {
   InvalidParsed(w.ParsedModule)
 }
 
+pub type ModuleContent {
+  ModuleText(w.ParsedModule)
+  ModuleBinary(BitArray)
+}
+
 pub type TestCase {
   AssertMalformed(line: Int, module: MalformedModule, reason: String)
   AssertInvalid(line: Int, module: InvalidModule, reason: String)
-  Module(line: Int, id: Option(String), module: w.ParsedModule)
-  ModuleBinary(line: Int, id: Option(String), module: BitArray)
+  Module(line: Int, id: Option(String), module: ModuleContent)
+  ModuleDefinition(line: Int, id: Option(String), module: ModuleContent)
   AssertReturn(line: Int, invoke: Invoke, expect: List(Expectation))
   AssertGet(
     line: Int,
@@ -201,22 +205,27 @@ fn module_parser() -> nibble.Parser(TestCase, w.Token, a) {
       nibble.return(ModuleInstance(line:, instance_id:, module_id:))
     },
     {
-      use _ <- nibble.do(
+      use def <- nibble.do(
         nibble.token(w.Keyword("definition")) |> nibble.optional,
       )
       use id <- nibble.do(w.id_parser() |> nibble.optional())
+      let constr = case def {
+        Some(_) -> ModuleDefinition(line:, id:, module: _)
+        None -> Module(line:, id:, module: _)
+      }
       nibble.one_of([
         {
-          use module <- nibble.do(binary_module_parser())
+          use bytes <- nibble.do(binary_module_parser())
           use _ <- nibble.do(nibble.token(w.RParen))
-          nibble.return(ModuleBinary(line:, id:, module:))
+          nibble.return(ModuleBinary(bytes))
         },
         {
           use module <- nibble.do(w.module_parser())
           use _ <- nibble.do(nibble.token(w.RParen))
-          nibble.return(Module(line, id, module))
+          nibble.return(ModuleText(module))
         },
       ])
+      |> nibble.map(constr)
     },
   ])
 }
@@ -414,10 +423,11 @@ type TestContext {
   TestContext(
     modules: List(run.Module),
     instances: List(run.Instance),
-    imports: run.Imports,
+    modules_by_id: Dict(String, run.Module),
+    instances_by_id: Dict(String, run.Instance),
     module: Option(run.Module),
-    module_id: Option(String),
     instance: Option(run.Instance),
+    imports: run.Imports,
     num_pass: Int,
     num_skip: Int,
     num_fail: Int,
@@ -461,10 +471,11 @@ fn new_test_context() {
   TestContext(
     [],
     [],
+    dict.new(),
+    dict.new(),
+    None,
+    None,
     imports,
-    None,
-    None,
-    None,
     0,
     0,
     0,
@@ -823,93 +834,61 @@ fn run_test_case(ctx, test_case) {
         Error(_) -> done(ctx, Pass(line))
       }
     }
-    Module(line:, id:, module:) -> {
+    Module(line:, id:, module: ModuleText(module)) -> {
       try_compile(module)
       |> handle_compilation_result(ctx, line, id)
     }
-    ModuleBinary(line:, id:, module:) -> {
-      run.load_wasm(module)
+    Module(line:, id:, module: ModuleBinary(bytes)) -> {
+      // TODO: make try_compile take ModuleContent?
+      run.load_wasm(bytes)
       |> result.map_error(string.inspect)
       |> handle_compilation_result(ctx, line, id)
     }
-    ModuleInstance(line:, instance_id:, module_id:) -> todo
+    ModuleDefinition(line:, id:, module: ModuleText(module)) -> {
+      case try_compile(module) {
+        Ok(module) ->
+          add_module(ctx, id, module)
+          |> done(Pass(line))
+        Error(msg) ->
+          TestContext(
+            ..done(ctx, Fail(line, "module", msg)),
+            module: None,
+            instance: None,
+          )
+      }
+    }
+    ModuleDefinition(line:, id:, module: ModuleBinary(module)) -> {
+      todo
+    }
+    ModuleInstance(line:, instance_id:, module_id:) -> {
+      use module <- module_by_id(ctx, line, module_id)
+      instantiate(ctx, line, module, Some(instance_id))
+    }
     Register(line:, name:, id:) -> {
-      use <- module_id_guard(line, id, ctx)
-      case register_instance(ctx, name) {
+      use instance <- instance_by_id(line, id, ctx)
+      case register_instance(ctx, name, instance) {
         Ok(ctx) -> done(ctx, Pass(line))
         Error(error) -> done(ctx, Boom(line, error))
       }
     }
     AssertReturn(line:, invoke:, expect:) -> {
-      use <- module_id_guard(line, invoke.module_id, ctx)
-      case call_function(ctx.instance, invoke) {
-        Ok(actual) -> {
-          let res =
-            list.zip(actual, expect)
-            |> list.try_fold(Nil, fn(_, p) {
-              let #(actual, expect) = p
-              let error = fn() {
-                Error(#(string.inspect(expect), string.inspect(actual)))
-              }
-              case expect, actual {
-                Literal(expect), _ ->
-                  case Ok(actual) == literal_to_wasm_value(expect) {
-                    True -> Ok(Nil)
-                    False ->
-                      Error(#(string.inspect(expect), string.inspect(actual)))
-                  }
-                TypeExpectation(_), run.Null -> Ok(Nil)
-                TypeExpectation(RefFunc), run.FuncRef(_, _) -> Ok(Nil)
-                TypeExpectation(RefFunc), _ -> error()
-                TypeExpectation(RefArray), run.Heap(run.Agg(_)) -> Ok(Nil)
-                TypeExpectation(RefArray), run.Extern(run.Agg(_)) -> Ok(Nil)
-                TypeExpectation(RefArray), _ -> error()
-                TypeExpectation(RefStruct), run.Heap(run.Agg(_)) -> Ok(Nil)
-                TypeExpectation(RefStruct), run.Extern(run.Agg(_)) -> Ok(Nil)
-                TypeExpectation(RefStruct), _ -> error()
-                TypeExpectation(RefI31), run.Heap(run.I31(_)) -> Ok(Nil)
-                TypeExpectation(RefI31), _ -> error()
-                TypeExpectation(RefEq), run.Heap(run.Agg(_)) -> Ok(Nil)
-                TypeExpectation(RefEq), run.Heap(run.I31(_)) -> Ok(Nil)
-                TypeExpectation(RefEq), _ -> error()
-                // TODO: RefAny also covers internalized extern values
-                TypeExpectation(RefAny), run.Heap(_) -> Ok(Nil)
-                TypeExpectation(RefAny), _ -> error()
-                TypeExpectation(RefExn), _ -> todo
-                TypeExpectation(RefNone), _ -> todo
-                TypeExpectation(RefNoFunc), _ -> todo
-                TypeExpectation(RefNoExtern), _ -> todo
-                TypeExpectation(RefNoExn), _ -> todo
-                TypeExpectation(RefExtern), run.ExternRef(_) -> Ok(Nil)
-                TypeExpectation(RefExtern), run.Extern(_) -> Ok(Nil)
-                TypeExpectation(RefExtern), _ -> error()
-                TypeExpectation(RefHost), run.Extern(run.Host(_)) -> Ok(Nil)
-                TypeExpectation(RefHost), _ -> error()
-                ExpectF32CanonicalNaN, _ ->
-                  expect_nan(actual, w.f32_canon_n, True)
-                ExpectF32ArithmeticNaN, _ ->
-                  expect_nan(actual, w.f32_canon_n, False)
-                ExpectF64CanonicalNaN, _ ->
-                  expect_nan(actual, w.f64_canon_n, True)
-                ExpectF64ArithmeticNaN, _ ->
-                  expect_nan(actual, w.f64_canon_n, False)
-              }
-            })
-          case res {
-            Ok(_) -> done(ctx, Pass(line))
-            Error(#(expect, actual)) -> done(ctx, Fail(line, expect, actual))
-          }
-        }
+      use instance <- instance_by_id(line, invoke.module_id, ctx)
+      case call_function(instance, invoke) {
+        Ok(actual) -> verify_expectations(ctx, line, expect, actual)
         Error(e) -> done(ctx, Boom(line, describe_call_error(e)))
       }
     }
-    AssertGet(..) -> todo
+    AssertGet(line:, module_id:, global_name:, expect:) -> {
+      use instance <- instance_by_id(line, module_id, ctx)
+      case run.get_global(instance, global_name) {
+        Ok(values) -> verify_expectations(ctx, line, [expect], values)
+        Error(e) -> done(ctx, Boom(line, run.describe_error(e)))
+      }
+    }
     AssertException(line:, invoke:) -> {
-      use <- module_id_guard(line, invoke.module_id, ctx)
       assert_exception(ctx, line, invoke)
     }
     AssertTrap(line:, invoke:, reason: _) -> {
-      use <- module_id_guard(line, invoke.module_id, ctx)
       assert_trap(ctx, line, invoke)
     }
     AssertTrapOnInit(line:, module:, reason:) -> {
@@ -925,7 +904,6 @@ fn run_test_case(ctx, test_case) {
       }
     }
     AssertExhaustion(line:, invoke:, reason:) -> {
-      use <- module_id_guard(line, invoke.module_id, ctx)
       assert_exhaustion(ctx, line, invoke)
     }
     AssertUnlinkable(line:, module:, reason:) -> {
@@ -944,6 +922,80 @@ fn run_test_case(ctx, test_case) {
   |> fn(ctx) {
     let _ = list.first(ctx.results) |> result.map(print_result)
     ctx
+  }
+}
+
+fn module_by_id(
+  ctx: TestContext,
+  line: Int,
+  module_id: String,
+  callback: fn(run.Module) -> TestContext,
+) -> TestContext {
+  case dict.get(ctx.modules_by_id, module_id) {
+    Ok(instance) -> callback(instance)
+    Error(_) -> {
+      done(
+        ctx,
+        Fail(
+          line:,
+          expect: "A module for ID: " <> module_id,
+          actual: "No such instance",
+        ),
+      )
+    }
+  }
+}
+
+fn verify_expectations(ctx, line, expect, actual) {
+  let res =
+    list.zip(actual, expect)
+    |> list.try_fold(Nil, fn(_, p) {
+      let #(actual, expect) = p
+      let error = fn() {
+        Error(#(string.inspect(expect), string.inspect(actual)))
+      }
+      case expect, actual {
+        Literal(expect), _ ->
+          case Ok(actual) == literal_to_wasm_value(expect) {
+            True -> Ok(Nil)
+            False -> Error(#(string.inspect(expect), string.inspect(actual)))
+          }
+        TypeExpectation(_), run.Null -> Ok(Nil)
+        TypeExpectation(RefFunc), run.FuncRef(_, _) -> Ok(Nil)
+        TypeExpectation(RefFunc), _ -> error()
+        TypeExpectation(RefArray), run.Heap(run.Agg(_)) -> Ok(Nil)
+        TypeExpectation(RefArray), run.Extern(run.Agg(_)) -> Ok(Nil)
+        TypeExpectation(RefArray), _ -> error()
+        TypeExpectation(RefStruct), run.Heap(run.Agg(_)) -> Ok(Nil)
+        TypeExpectation(RefStruct), run.Extern(run.Agg(_)) -> Ok(Nil)
+        TypeExpectation(RefStruct), _ -> error()
+        TypeExpectation(RefI31), run.Heap(run.I31(_)) -> Ok(Nil)
+        TypeExpectation(RefI31), _ -> error()
+        TypeExpectation(RefEq), run.Heap(run.Agg(_)) -> Ok(Nil)
+        TypeExpectation(RefEq), run.Heap(run.I31(_)) -> Ok(Nil)
+        TypeExpectation(RefEq), _ -> error()
+        // TODO: RefAny also covers internalized extern values
+        TypeExpectation(RefAny), run.Heap(_) -> Ok(Nil)
+        TypeExpectation(RefAny), _ -> error()
+        TypeExpectation(RefExn), _ -> todo
+        TypeExpectation(RefNone), _ -> todo
+        TypeExpectation(RefNoFunc), _ -> todo
+        TypeExpectation(RefNoExtern), _ -> todo
+        TypeExpectation(RefNoExn), _ -> todo
+        TypeExpectation(RefExtern), run.ExternRef(_) -> Ok(Nil)
+        TypeExpectation(RefExtern), run.Extern(_) -> Ok(Nil)
+        TypeExpectation(RefExtern), _ -> error()
+        TypeExpectation(RefHost), run.Extern(run.Host(_)) -> Ok(Nil)
+        TypeExpectation(RefHost), _ -> error()
+        ExpectF32CanonicalNaN, _ -> expect_nan(actual, w.f32_canon_n, True)
+        ExpectF32ArithmeticNaN, _ -> expect_nan(actual, w.f32_canon_n, False)
+        ExpectF64CanonicalNaN, _ -> expect_nan(actual, w.f64_canon_n, True)
+        ExpectF64ArithmeticNaN, _ -> expect_nan(actual, w.f64_canon_n, False)
+      }
+    })
+  case res {
+    Ok(_) -> done(ctx, Pass(line))
+    Error(#(expect, actual)) -> done(ctx, Fail(line, expect, actual))
   }
 }
 
@@ -986,16 +1038,43 @@ fn describe_call_error(e: CallError) -> String {
   string.inspect(e)
 }
 
+fn add_module(
+  ctx: TestContext,
+  id: Option(String),
+  module: run.Module,
+) -> TestContext {
+  TestContext(
+    ..ctx,
+    module: Some(module),
+    modules: [module, ..ctx.modules],
+    modules_by_id: case id {
+      Some(id) -> dict.insert(ctx.modules_by_id, id, module)
+      None -> ctx.modules_by_id
+    },
+  )
+}
+
+fn add_instance(ctx: TestContext, id: Option(String), instance: run.Instance) {
+  TestContext(
+    ..ctx,
+    instance: Some(instance),
+    instances: [instance, ..ctx.instances],
+    instances_by_id: case id {
+      Some(id) -> dict.insert(ctx.instances_by_id, id, instance)
+      None -> ctx.instances_by_id
+    },
+  )
+}
+
+/// Register an instance for linking to other instances
 fn register_instance(
   ctx: TestContext,
   name: String,
+  instance: run.Instance,
 ) -> Result(TestContext, String) {
-  use inst <- result.try(option.to_result(
-    ctx.instance,
-    "No current module instance",
-  ))
   use imports <- result.map(
-    run.exports_as_imports(inst, name) |> result.map_error(run.describe_error),
+    run.exports_as_imports(instance, name)
+    |> result.map_error(run.describe_error),
   )
   TestContext(..ctx, imports: dict.merge(ctx.imports, imports))
 }
@@ -1008,22 +1087,17 @@ fn handle_compilation_result(
 ) -> TestContext {
   case res {
     Ok(module) -> {
+      let ctx = add_module(ctx, id, module)
       case run.instantiate(module, ctx.imports) {
         Ok(instance) -> {
-          TestContext(
-            ..done(ctx, Pass(line)),
-            module: Some(module),
-            module_id: id,
-            instance: Some(instance),
-            instances: [instance, ..ctx.instances],
-            modules: [module, ..ctx.modules],
-          )
+          add_instance(ctx, id, instance)
+          |> done(Pass(line))
         }
         Error(msg) ->
           TestContext(
             ..done(
               ctx,
-              Fail(line, "module", "exec: " <> run.describe_error(msg)),
+              Fail(line, "module", "instantiate: " <> run.describe_error(msg)),
             ),
             module: None,
             instance: None,
@@ -1039,9 +1113,38 @@ fn handle_compilation_result(
   }
 }
 
+fn instantiate(ctx: TestContext, line, module: run.Module, id) -> TestContext {
+  case run.instantiate(module, ctx.imports) {
+    Ok(instance) -> {
+      TestContext(
+        ..done(ctx, Pass(line)),
+        instance: Some(instance),
+        instances: [instance, ..ctx.instances],
+        instances_by_id: case id {
+          Some(id) -> dict.insert(ctx.instances_by_id, id, instance)
+          None -> ctx.instances_by_id
+        },
+      )
+    }
+    Error(msg) ->
+      TestContext(
+        ..done(
+          ctx,
+          Fail(
+            line,
+            "instantiated module",
+            "instantiate: " <> run.describe_error(msg),
+          ),
+        ),
+        module: None,
+        instance: None,
+      )
+  }
+}
+
 fn assert_exception(ctx, line, invoke: Invoke) {
-  use <- module_id_guard(line, invoke.module_id, ctx)
-  case call_function(ctx.instance, invoke) {
+  use instance <- instance_by_id(line, invoke.module_id, ctx)
+  case call_function(instance, invoke) {
     Ok(actual) ->
       done(ctx, Fail(line, expect: "exception", actual: string.inspect(actual)))
     Error(WasmError(run.Trap(run.UncaughtException, _))) ->
@@ -1051,8 +1154,8 @@ fn assert_exception(ctx, line, invoke: Invoke) {
 }
 
 fn assert_trap(ctx, line, invoke: Invoke) {
-  use <- module_id_guard(line, invoke.module_id, ctx)
-  case call_function(ctx.instance, invoke) {
+  use instance <- instance_by_id(line, invoke.module_id, ctx)
+  case call_function(instance, invoke) {
     Ok(actual) ->
       done(ctx, Fail(line, expect: "trap", actual: string.inspect(actual)))
     Error(e) ->
@@ -1064,8 +1167,8 @@ fn assert_trap(ctx, line, invoke: Invoke) {
 }
 
 fn assert_exhaustion(ctx, line, invoke: Invoke) {
-  use <- module_id_guard(line, invoke.module_id, ctx)
-  case call_function(ctx.instance, invoke) {
+  use instance <- instance_by_id(line, invoke.module_id, ctx)
+  case call_function(instance, invoke) {
     Ok(actual) ->
       done(
         ctx,
@@ -1079,28 +1182,32 @@ fn assert_exhaustion(ctx, line, invoke: Invoke) {
   }
 }
 
-fn module_id_guard(
+fn instance_by_id(
   line: Int,
   id: Option(String),
   ctx: TestContext,
-  callback: fn() -> TestContext,
+  callback: fn(run.Instance) -> TestContext,
 ) -> TestContext {
-  bool.guard(
-    case id, ctx.module_id {
-      None, _ -> False
-      Some(expect_id), Some(actual_id) if expect_id == actual_id -> False
-      _, _ -> True
-    },
-    done(
-      ctx,
-      Fail(
-        line:,
-        expect: "The registered ID to equal the last module's ID",
-        actual: "",
-      ),
-    ),
-    callback,
-  )
+  let instance = case id {
+    Some(id) -> dict.get(ctx.instances_by_id, id)
+    None -> option.to_result(ctx.instance, Nil)
+  }
+  case instance {
+    Ok(instance) -> callback(instance)
+    Error(_) -> {
+      done(
+        ctx,
+        Fail(
+          line:,
+          expect: case id {
+            Some(id) -> "An instance for ID: " <> id
+            None -> "A current instance"
+          },
+          actual: "No such instance",
+        ),
+      )
+    }
+  }
 }
 
 fn try_parse(src: String) -> Result(w.ParsedModule, String) {
@@ -1116,12 +1223,7 @@ type CallError {
   OtherError(String)
 }
 
-fn call_function(module: Option(run.Instance), invoke: Invoke) {
-  use instance <- result.try(option.to_result(
-    module,
-    OtherError("invoke without a current module"),
-  ))
-
+fn call_function(instance: run.Instance, invoke: Invoke) {
   use args <- result.try(
     list.try_map(invoke.args, literal_to_wasm_value)
     |> result.map_error(OtherError),
