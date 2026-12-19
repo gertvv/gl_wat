@@ -926,14 +926,7 @@ fn module_by_id(
   case dict.get(ctx.modules_by_id, module_id) {
     Ok(instance) -> callback(instance)
     Error(_) -> {
-      done(
-        ctx,
-        Fail(
-          line:,
-          expect: "A module for ID: " <> module_id,
-          actual: "No such instance",
-        ),
-      )
+      done(ctx, Boom(line:, error: "No module for ID: " <> module_id))
     }
   }
 }
@@ -1189,14 +1182,10 @@ fn instance_by_id(
     Error(_) -> {
       done(
         ctx,
-        Fail(
-          line:,
-          expect: case id {
-            Some(id) -> "An instance for ID: " <> id
-            None -> "A current instance"
-          },
-          actual: "No such instance",
-        ),
+        Boom(line:, error: case id {
+          Some(id) -> "No instance for ID: " <> id
+          None -> "No current instance"
+        }),
       )
     }
   }
