@@ -598,7 +598,7 @@ fn map_catch(catch: t.Catch(Int)) -> w.Catch {
   }
 }
 
-fn convert_float(value: t.FullFloat) -> w.WasmFloat {
+pub fn convert_float(value: t.FullFloat) -> w.WasmFloat {
   case value {
     t.Finite(value:) -> w.Finite(value)
     t.Infinite(sign: t.Positive) -> w.Infinity(w.Positive)

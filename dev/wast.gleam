@@ -954,11 +954,31 @@ fn verify_expectations(ctx, line, expect, actual) {
         Error(#(string.inspect(expect), string.inspect(actual)))
       }
       case expect, actual {
-        Literal(expect), _ ->
-          case Ok(actual) == literal_to_wasm_value(expect) {
+        Literal(LiteralF32(expect)), run.Float(actual) -> {
+          case
+            wasm.f32_to_bit_array(wat_to_wasm.convert_float(expect))
+            == wasm.f32_to_bit_array(wat_to_wasm.convert_float(actual))
+          {
+            True -> Ok(Nil)
+            False -> error()
+          }
+        }
+        Literal(LiteralF64(expect)), run.Float(actual) -> {
+          case
+            wasm.f64_to_bit_array(wat_to_wasm.convert_float(expect))
+            == wasm.f64_to_bit_array(wat_to_wasm.convert_float(actual))
+          {
+            True -> Ok(Nil)
+            False -> error()
+          }
+        }
+        Literal(expect), _ -> {
+          let assert Ok(expect) = literal_to_wasm_value(expect)
+          case actual == expect {
             True -> Ok(Nil)
             False -> Error(#(string.inspect(expect), string.inspect(actual)))
           }
+        }
         TypeExpectation(_), run.Null -> Ok(Nil)
         TypeExpectation(RefFunc), run.FuncRef(_, _) -> Ok(Nil)
         TypeExpectation(RefFunc), _ -> error()
