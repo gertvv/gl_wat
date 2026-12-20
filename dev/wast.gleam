@@ -809,12 +809,18 @@ fn run_test_case(ctx, test_case) {
     }
     AssertMalformed(line:, module: MalformedBinary(bytes), reason:) ->
       case run.load_wasm(bytes) {
-        Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
+        Ok(mod) -> {
+          run.unload(mod)
+          done(ctx, Fail(line, "invalid: " <> reason, "valid"))
+        }
         Error(_) -> done(ctx, Pass(line))
       }
     AssertInvalid(line:, module: InvalidBinary(bytes), reason:) ->
       case run.load_wasm(bytes) {
-        Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
+        Ok(mod) -> {
+          run.unload(mod)
+          done(ctx, Fail(line, "invalid: " <> reason, "valid"))
+        }
         Error(_) -> done(ctx, Pass(line))
       }
     AssertInvalid(line:, module: InvalidText(_), reason: _) ->
@@ -885,9 +891,13 @@ fn run_test_case(ctx, test_case) {
     }
     AssertTrapOnInit(line:, module:, reason:) -> {
       case try_compile(module) {
-        Ok(bytes) ->
-          case run.instantiate(bytes, ctx.imports) {
-            Ok(_) -> done(ctx, Fail(line, "trap on init", "instantiated"))
+        Ok(module) ->
+          case run.instantiate(module, ctx.imports) {
+            Ok(inst) -> {
+              run.destroy(inst)
+              run.unload(module)
+              done(ctx, Fail(line, "trap on init", "instantiated"))
+            }
             Error(run.Trap(..)) -> done(ctx, Pass(line))
             Error(e) ->
               done(ctx, Fail(line, "trap on init", run.describe_error(e)))
@@ -900,9 +910,13 @@ fn run_test_case(ctx, test_case) {
     }
     AssertUnlinkable(line:, module:, reason:) -> {
       case try_compile(module) {
-        Ok(bytes) ->
-          case run.instantiate(bytes, ctx.imports) {
-            Ok(_) -> done(ctx, Fail(line, "unlinkable", "instantiated"))
+        Ok(module) ->
+          case run.instantiate(module, ctx.imports) {
+            Ok(inst) -> {
+              run.destroy(inst)
+              run.unload(module)
+              done(ctx, Fail(line, "unlinkable", "instantiated"))
+            }
             Error(run.Link(..)) -> done(ctx, Pass(line))
             Error(e) ->
               done(ctx, Fail(line, "unlinkable", run.describe_error(e)))
