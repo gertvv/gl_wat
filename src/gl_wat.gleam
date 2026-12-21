@@ -2997,8 +2997,16 @@ pub fn resolve_indices(
     list.try_map(mod.globals, resolve_ids_global(_, ctx)),
   )
   use tables <- result.try(list.try_map(mod.tables, resolve_ids_table(_, ctx)))
+  let ftypes =
+    list.flat_map(types, fn(tg) { list.map(tg.defs, fn(td) { td.def }) })
+    |> list.index_fold(dict.new(), fn(acc, td, idx) {
+      case td {
+        Func(params:, results:) -> dict.insert(acc, idx, #(params, results))
+        _ -> acc
+      }
+    })
   use functions <- result.try(
-    list.try_map(mod.functions, resolve_ids_function(_, ctx)),
+    list.try_map(mod.functions, resolve_ids_function(_, ctx, ftypes)),
   )
   use datas <- result.try(list.try_map(mod.datas, resolve_ids_data(_, ctx)))
   use elements <- result.try(
@@ -3120,12 +3128,14 @@ fn resolve_ids_table(
 fn resolve_ids_function(
   function: Function(Index),
   ctx: IdContext,
+  ftypes: Dict(Int, #(List(Param(Int)), List(ValueType(Int)))),
 ) -> Result(Function(Int), String) {
   let Function(type_:, params:, results:, locals:, expr:, ..) = function
-  use TypeUse(type_:, params:, results:) <- result.try(resolve_ids_type_use(
+  use tu <- result.try(resolve_ids_type_use(
     TypeUse(type_:, params:, results:),
     ctx,
   ))
+  use #(params, results) <- result.try(validate_type_use(tu, ftypes))
   use locals <- result.try(list.try_map(locals, resolve_ids_param(_, ctx)))
   let local_indices =
     list.append(params, locals)
@@ -3138,7 +3148,58 @@ fn resolve_ids_function(
     expr,
     IdContext(..ctx, locals: local_indices),
   ))
-  Function(..function, type_:, params:, results:, locals:, expr:)
+  Function(id: function.id, type_: tu.type_, params:, results:, locals:, expr:)
+}
+
+fn validate_type_use(
+  tu: TypeUse(Int),
+  ftypes: Dict(Int, #(List(Param(Int)), List(ValueType(Int)))),
+) -> Result(#(List(Param(Int)), List(ValueType(Int))), String) {
+  let TypeUse(type_:, params:, results:) = tu
+  use ftype <- result.try(
+    dict.get(ftypes, type_)
+    |> result.replace_error(
+      "Type at " <> string.inspect(type_) <> " is not a func",
+    ),
+  )
+  case params, results {
+    [], [] -> Ok(ftype)
+    _, _ -> {
+      use params <- result.try(
+        list.strict_zip(params, ftype.0)
+        |> result.replace_error(
+          "Type use and func type disagree on param count",
+        )
+        |> result.map(
+          list.map(_, fn(pair) {
+            let #(ut, dt) = pair
+            case ut.typ == dt.typ {
+              True -> Ok(ut)
+              False -> Error("Mismatched param types")
+            }
+          }),
+        )
+        |> result.try(result.all),
+      )
+      use results <- result.try(
+        list.strict_zip(results, ftype.1)
+        |> result.replace_error(
+          "Type use and func type disagree on param count",
+        )
+        |> result.map(
+          list.map(_, fn(pair) {
+            let #(ut, dt) = pair
+            case ut == dt {
+              True -> Ok(ut)
+              False -> Error("Mismatched result types")
+            }
+          }),
+        )
+        |> result.try(result.all),
+      )
+      Ok(#(params, results))
+    }
+  }
 }
 
 fn resolve_ids_data(

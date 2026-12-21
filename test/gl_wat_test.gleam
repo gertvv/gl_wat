@@ -906,6 +906,13 @@ pub fn resolve_local_ids_test() {
     )
 }
 
+pub fn resolve_local_ids_with_explicit_type_test() {
+  let assert Ok(w.Module(functions: [w.Function(expr: [w.LocalGet(1)], ..)], ..)) =
+    parse_and_resolve_module(
+      "(type (func (param i32) (result i32))) (func $f (type 0) (local $var i32) (local.get $var))",
+    )
+}
+
 pub fn resolve_branch_ids_test() {
   let assert Ok(w.Module(
     functions: [
