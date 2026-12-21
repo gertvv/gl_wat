@@ -88,7 +88,7 @@ pub type InvalidModule {
 }
 
 pub type ModuleContent {
-  ModuleText(w.ParsedModule)
+  ModuleText(w.Module(Int))
   ModuleBinary(BitArray)
 }
 
@@ -106,9 +106,9 @@ pub type TestCase {
   )
   AssertException(line: Int, invoke: Invoke)
   AssertTrap(line: Int, invoke: Invoke, reason: String)
-  AssertTrapOnInit(line: Int, module: w.ParsedModule, reason: String)
+  AssertTrapOnInit(line: Int, module: w.Module(Int), reason: String)
   AssertExhaustion(line: Int, invoke: Invoke, reason: String)
-  AssertUnlinkable(line: Int, module: w.ParsedModule, reason: String)
+  AssertUnlinkable(line: Int, module: w.Module(Int), reason: String)
   Register(line: Int, name: String, id: Option(String))
   ModuleInstance(line: Int, instance_id: String, module_id: String)
 }
@@ -220,7 +220,7 @@ fn module_parser() -> nibble.Parser(TestCase, w.Token, a) {
           nibble.return(ModuleBinary(bytes))
         },
         {
-          use module <- nibble.do(w.module_parser())
+          use module <- nibble.do(resolved_module_parser())
           use _ <- nibble.do(nibble.token(w.RParen))
           nibble.return(ModuleText(module))
         },
@@ -232,7 +232,7 @@ fn module_parser() -> nibble.Parser(TestCase, w.Token, a) {
 
 type InvokeOrModule {
   IsInvoke(Invoke)
-  IsModule(w.ParsedModule)
+  IsModule(w.Module(Int))
 }
 
 fn assert_trap_parser() -> nibble.Parser(TestCase, w.Token, a) {
@@ -241,7 +241,8 @@ fn assert_trap_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use action <- nibble.do(
     nibble.one_of([
       invoke_parser() |> nibble.map(IsInvoke),
-      w.module_parser() |> nibble.map(IsModule),
+      resolved_module_parser()
+        |> nibble.map(IsModule),
     ]),
   )
   use reason <- nibble.do(w.string_parser())
@@ -251,6 +252,14 @@ fn assert_trap_parser() -> nibble.Parser(TestCase, w.Token, a) {
     IsModule(module) -> AssertTrapOnInit(line:, module:, reason:)
   }
   |> nibble.return
+}
+
+fn resolved_module_parser() -> nibble.Parser(w.Module(Int), w.Token, a) {
+  use mod <- nibble.do(w.module_parser())
+  case w.resolve_indices(mod) {
+    Ok(mod) -> nibble.return(mod)
+    Error(e) -> nibble.fail(e)
+  }
 }
 
 fn assert_exhaustion_parser() -> nibble.Parser(TestCase, w.Token, a) {
@@ -265,7 +274,7 @@ fn assert_exhaustion_parser() -> nibble.Parser(TestCase, w.Token, a) {
 fn assert_unlinkable_parser() -> nibble.Parser(TestCase, w.Token, a) {
   use _ <- nibble.do(nibble.token(w.LKeyword("assert_unlinkable")))
   use lexer.Span(row_start: line, ..) <- nibble.do(nibble.span())
-  use module <- nibble.do(w.module_parser())
+  use module <- nibble.do(resolved_module_parser())
   use reason <- nibble.do(w.string_parser())
   use _ <- nibble.do(nibble.token(w.RParen))
   nibble.return(AssertUnlinkable(line, module:, reason:))
@@ -457,10 +466,10 @@ fn new_test_context() {
       <> "(func (export \"print_i32_f32\") (param i32 f32))\n"
       <> "(func (export \"print_f64_f64\") (param f64 f64))\n"
       <> "(memory (export \"memory\") 1 2)\n"
-      <> "(global (export \"global_i32\") i32 (i32.const 0))\n"
-      <> "(global (export \"global_i64\") i64 (i64.const 0))\n"
-      <> "(global (export \"global_f32\") f32 (f32.const 0))\n"
-      <> "(global (export \"global_f64\") f64 (f64.const 0))\n"
+      <> "(global (export \"global_i32\") i32 (i32.const 666))\n"
+      <> "(global (export \"global_i64\") i64 (i64.const 666))\n"
+      <> "(global (export \"global_f32\") f32 (f32.const 666.6))\n"
+      <> "(global (export \"global_f64\") f64 (f64.const 666.6))\n"
       <> "(table (export \"table\") 10 20 funcref)\n"
       <> ")"
     }
@@ -827,7 +836,7 @@ fn run_test_case(ctx, test_case) {
       done(ctx, Skip(line, reason: "invalid quoted module not supported"))
     AssertInvalid(line:, module: InvalidParsed(module), reason:) -> {
       // TODO: ideally don't ignore the expected reason
-      case try_compile(module) {
+      case w.resolve_indices(module) |> result.try(try_compile) {
         Ok(_) -> done(ctx, Fail(line, "invalid: " <> reason, "valid"))
         Error(_) -> done(ctx, Pass(line))
       }
@@ -1225,12 +1234,15 @@ fn instance_by_id(
   }
 }
 
-fn try_parse(src: String) -> Result(w.ParsedModule, String) {
+fn try_parse(src: String) -> Result(w.Module(Int), String) {
   use tokens <- result.try(
     lexer.run_advanced(src, w.Normal, w.lexer())
     |> result.map_error(string.inspect),
   )
-  nibble.run(tokens, w.module_parser()) |> result.map_error(string.inspect)
+  use parsed <- result.try(
+    nibble.run(tokens, w.module_parser()) |> result.map_error(string.inspect),
+  )
+  w.resolve_indices(parsed)
 }
 
 type CallError {
@@ -1311,14 +1323,9 @@ fn print_result(result: TestResult) {
   }
 }
 
-fn try_compile(module: w.ParsedModule) {
-  let w.ParsedModule(module:, id_context:) = module
-  w.resolve_indices(module, id_context)
-  |> result.map_error(string.append("Resolve indices: ", _))
-  |> result.try(fn(mod) {
-    wat_to_wasm.compile_module(mod)
-    |> result.map_error(string.append("Compile module: ", _))
-  })
+fn try_compile(module: w.Module(Int)) {
+  wat_to_wasm.compile_module(module)
+  |> result.map_error(string.append("Compile module: ", _))
   |> result.try(fn(module) {
     wasm.emit_module(module, wat_to_wasm.memory_output_stream())
     |> result.map_error(string.inspect)

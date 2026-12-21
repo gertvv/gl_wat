@@ -956,7 +956,7 @@ pub fn resolve_block_implicit_type_test() {
             Some("b"),
             w.BlockTypeUse(
               idx,
-              [w.Param(Some("a"), w.I32), w.Param(Some("b"), w.I32)],
+              [w.Param(None, w.I32), w.Param(None, w.I32)],
               [w.F32],
             ),
           ),
@@ -968,7 +968,7 @@ pub fn resolve_block_implicit_type_test() {
     ..,
   )) =
     parse_and_resolve_module(
-      "(type (func (param i64))) (func (block $b (param $a i32) (param $b i32) (result f32)))",
+      "(type (func (param i64))) (func (block $b (param i32) (param i32) (result f32)))",
     )
   case idx {
     1 -> {
@@ -1097,9 +1097,8 @@ fn parse_module(str: String) {
 
 fn parse_and_resolve_module(src: String) {
   let assert Ok(tokens) = lex(src)
-  let assert Ok(w.ParsedModule(mod, ctx)) =
-    nibble.run(tokens, w.only_module_parser())
-  w.resolve_indices(mod, ctx)
+  let assert Ok(mod) = nibble.run(tokens, w.only_module_parser())
+  w.resolve_indices(mod)
 }
 
 fn lex(str: String) {

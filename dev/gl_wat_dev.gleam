@@ -26,10 +26,9 @@ fn compile() {
   // produce tokens for the parser
   let assert Ok(tokens) = lexer.run_advanced(src, w.Normal, w.lexer())
   // run the parser itself
-  let assert Ok(w.ParsedModule(mod, ctx)) =
-    nibble.run(tokens, w.module_parser())
+  let assert Ok(mod) = nibble.run(tokens, w.module_parser())
   // resolve any cross-references to their respective indices
-  let assert Ok(mod) = w.resolve_indices(mod, ctx)
+  let assert Ok(mod) = w.resolve_indices(mod)
   // compile to binary
   let assert Ok(mb) = wat_to_wasm.compile_module(mod)
   let assert Ok(bytes) =
