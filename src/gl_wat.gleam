@@ -2922,9 +2922,7 @@ fn keyword_value_parser(
 /// Replace all occurrences of `IndexId` and `IndexImplicit` by `IndexInt`.
 /// 
 /// TODO: also replace (most) TypeUse by Int
-pub fn resolve_indices(
-  mod: ParsedModule,
-) -> Result(Module(Int, TypeUse(Int)), String) {
+pub fn resolve_indices(mod: ParsedModule) -> Result(Module(Int, Int), String) {
   let ParsedModule(mod, ctx) = mod
   use types <- result.try(
     list.try_map(mod.types, fn(rec) {
@@ -3037,15 +3035,15 @@ fn resolve_ids_import(
 fn resolve_ids_tag(
   tag: Tag(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Tag(Int, TypeUse(Int)), String) {
+) -> Result(Tag(Int, Int), String) {
   use type_use <- result.map(resolve_ids_type_use(tag.type_use, ctx))
-  Tag(..tag, type_use:)
+  Tag(..tag, type_use: type_use.type_)
 }
 
 fn resolve_ids_global(
   global: Global(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Global(Int, TypeUse(Int)), String) {
+) -> Result(Global(Int, Int), String) {
   use value_type <- result.try(resolve_ids_value_type(global.value_type, ctx))
   use expr <- result.map(list.try_map(global.expr, resolve_ids_instr(_, ctx)))
   Global(..global, value_type:, expr:)
@@ -3054,7 +3052,7 @@ fn resolve_ids_global(
 fn resolve_ids_table(
   table: Table(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Table(Int, TypeUse(Int)), String) {
+) -> Result(Table(Int, Int), String) {
   use ref_type <- result.try(resolve_ids_ref_type(table.ref_type, ctx))
   use expr <- result.map(list.try_map(table.expr, resolve_ids_instr(_, ctx)))
   Table(..table, ref_type:, expr:)
@@ -3063,7 +3061,7 @@ fn resolve_ids_table(
 fn resolve_ids_function(
   function: Function(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Function(Int, TypeUse(Int)), String) {
+) -> Result(Function(Int, Int), String) {
   let Function(type_use:, locals:, expr:, ..) = function
   use type_use <- result.try(resolve_ids_type_use(type_use, ctx))
   use locals <- result.try(list.try_map(locals, resolve_ids_param(_, ctx)))
@@ -3147,7 +3145,7 @@ fn validate_type_use(
 fn resolve_ids_data(
   data: Data(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Data(Int, TypeUse(Int)), String) {
+) -> Result(Data(Int, Int), String) {
   case data {
     PassiveData(id:, data:) -> Ok(PassiveData(id:, data:))
     ActiveData(memory_index:, offset:, ..) -> {
@@ -3161,7 +3159,7 @@ fn resolve_ids_data(
 fn resolve_ids_element(
   element: Element(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Element(Int, TypeUse(Int)), String) {
+) -> Result(Element(Int, Int), String) {
   use ref_type <- result.try(resolve_ids_ref_type(element.ref_type, ctx))
   use elems <- result.try(list.try_map(element.elems, resolve_ids_expr(_, ctx)))
   case element {
@@ -3328,7 +3326,7 @@ fn resolve_ids_expr(expr: List(WatInstr), ctx: IdContext) {
 fn resolve_ids_instr(
   instr: WatInstr,
   ctx: IdContext,
-) -> Result(Instruction(Int, TypeUse(Int)), String) {
+) -> Result(Instruction(Int, Int), String) {
   case instr {
     Unreachable -> Unreachable |> Ok
     Nop -> Nop |> Ok
@@ -3366,14 +3364,14 @@ fn resolve_ids_instr(
     CallIndirect(table_index:, type_use:) -> {
       use table_index <- result.try(resolve_table(table_index, ctx))
       use type_use <- result.map(resolve_ids_type_use(type_use, ctx))
-      CallIndirect(table_index:, type_use:)
+      CallIndirect(table_index:, type_use: type_use.type_)
     }
     ReturnCall(function_index:) ->
       result.map(resolve_function(function_index, ctx), ReturnCall)
     ReturnCallIndirect(table_index:, type_use:) -> {
       use table_index <- result.try(resolve_table(table_index, ctx))
       use type_use <- result.map(resolve_ids_type_use(type_use, ctx))
-      ReturnCallIndirect(table_index:, type_use:)
+      ReturnCallIndirect(table_index:, type_use: type_use.type_)
     }
     CallRef(type_index:) -> result.map(resolve_type(type_index, ctx), CallRef)
     ReturnCallRef(type_index:) ->
@@ -3751,8 +3749,8 @@ fn resolve_ids_field_access(
   type_index: Index,
   field_index: Index,
   ctx: IdContext,
-  constr: fn(Int, Int) -> Instruction(Int, TypeUse(Int)),
-) -> Result(Instruction(Int, TypeUse(Int)), String) {
+  constr: fn(Int, Int) -> Instruction(Int, Int),
+) -> Result(Instruction(Int, Int), String) {
   use type_index <- result.try(resolve_type(type_index, ctx))
   use field_index <- result.map(resolve_field(
     IndexInt(type_index),
@@ -3780,11 +3778,11 @@ fn check_block_label(
 fn resolve_ids_block_type(
   block_type: BlockType(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(BlockType(Int, TypeUse(Int)), String) {
+) -> Result(BlockType(Int, Int), String) {
   case block_type {
     BlockTypeUse(type_use) -> {
       use type_use <- result.map(resolve_ids_type_use(type_use, ctx))
-      BlockTypeUse(type_use)
+      BlockTypeUse(type_use.type_)
     }
     BlockResult(value_type) ->
       result.map(resolve_ids_value_type(value_type, ctx), BlockResult)

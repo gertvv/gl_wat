@@ -19,7 +19,7 @@ pub fn memory_output_stream() {
 }
 
 pub fn compile_module(
-  mod: t.Module(Int, t.TypeUse(Int)),
+  mod: t.Module(Int, Int),
 ) -> Result(w.ModuleBuilder, String) {
   let mb = w.create_module_builder(mod.id)
   // register types
@@ -66,9 +66,7 @@ pub fn compile_module(
   )
   // add tags
   use mb <- result.try(
-    list.try_fold(mod.tags, mb, fn(mb, tag) {
-      w.add_tag(mb, tag.type_use.type_)
-    }),
+    list.try_fold(mod.tags, mb, fn(mb, tag) { w.add_tag(mb, tag.type_use) }),
   )
   // add globals
   use #(mb, global_builders) <- result.try(
@@ -148,7 +146,7 @@ fn map_address_type(address_type: t.AddressType) -> w.AddressType {
 
 fn add_data(
   mb: w.ModuleBuilder,
-  data: t.Data(Int, t.TypeUse(Int)),
+  data: t.Data(Int, Int),
 ) -> Result(w.ModuleBuilder, String) {
   case data {
     t.PassiveData(id: _, data:) -> w.add_passive_data(mb, data)
@@ -165,7 +163,7 @@ fn add_data(
 
 fn add_table(
   mb: w.ModuleBuilder,
-  table: t.Table(Int, t.TypeUse(Int)),
+  table: t.Table(Int, Int),
 ) -> Result(w.ModuleBuilder, String) {
   case table.ref_type, table.expr {
     t.Nullable(ht), [] ->
@@ -194,7 +192,7 @@ fn add_table(
 
 fn add_element(
   mb: w.ModuleBuilder,
-  elem: t.Element(Int, t.TypeUse(Int)),
+  elem: t.Element(Int, Int),
 ) -> Result(w.ModuleBuilder, String) {
   let ref_type = map_ref_type(elem.ref_type)
 
@@ -263,7 +261,7 @@ fn map_export(export: t.Export(Int)) -> w.Export {
 
 fn compile_function(
   mb: w.ModuleBuilder,
-  func: #(t.Function(Int, t.TypeUse(Int)), w.CodeBuilder),
+  func: #(t.Function(Int, Int), w.CodeBuilder),
 ) -> Result(w.ModuleBuilder, String) {
   let #(func, fb) = func
   use fb <- result.try(w.update_code_builder(fb, mb))
@@ -281,7 +279,7 @@ fn compile_function(
   w.finalize_function(mb, fb)
 }
 
-fn map_instruction(instr: t.Instruction(Int, t.TypeUse(Int))) -> w.Instruction {
+fn map_instruction(instr: t.Instruction(Int, Int)) -> w.Instruction {
   case instr {
     t.Unreachable -> w.Unreachable
     t.Nop -> w.Nop
@@ -302,10 +300,10 @@ fn map_instruction(instr: t.Instruction(Int, t.TypeUse(Int))) -> w.Instruction {
     t.Return -> w.Return
     t.Call(function_index:) -> w.Call(function_index:)
     t.CallIndirect(table_index:, type_use:) ->
-      w.CallIndirect(table_index:, type_index: type_use.type_)
+      w.CallIndirect(table_index:, type_index: type_use)
     t.ReturnCall(function_index:) -> w.ReturnCall(function_index:)
     t.ReturnCallIndirect(table_index:, type_use:) ->
-      w.ReturnCallIndirect(table_index:, type_index: type_use.type_)
+      w.ReturnCallIndirect(table_index:, type_index: type_use)
     t.CallRef(type_index:) -> w.CallRef(type_index:)
     t.ReturnCallRef(type_index:) -> w.ReturnCallRef(type_index:)
     t.Throw(tag_index:) -> w.Throw(tag_index:)
@@ -613,17 +611,15 @@ pub fn convert_float(value: t.FullFloat) -> w.WasmFloat {
   }
 }
 
-fn map_block_type(bt: t.BlockType(Int, t.TypeUse(Int))) -> w.BlockType {
+fn map_block_type(bt: t.BlockType(Int, Int)) -> w.BlockType {
   case bt {
-    t.BlockTypeUse(type_use) -> w.BlockTypeUse(type_use.type_)
+    t.BlockTypeUse(type_use) -> w.BlockTypeUse(type_use)
     t.BlockResult(vt) -> w.BlockValue(map_value_type(vt))
     t.BlockEmpty -> w.BlockEmpty
   }
 }
 
-fn map_function_signature(
-  f: t.Function(Int, t.TypeUse(Int)),
-) -> w.FunctionSignature {
+fn map_function_signature(f: t.Function(Int, Int)) -> w.FunctionSignature {
   w.FunctionSignature(
     type_index: f.type_use.type_,
     name: f.id,

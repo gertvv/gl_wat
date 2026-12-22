@@ -976,13 +976,7 @@ pub fn resolve_block_implicit_type_test() {
     types: [_, t1, t2],
     functions: [
       w.Function(
-        expr: [
-          w.Block(
-            Some("b"),
-            w.BlockTypeUse(w.TypeUse(idx, [w.I32, w.I32], [w.F32], [None, None])),
-          ),
-          w.End(None),
-        ],
+        expr: [w.Block(Some("b"), w.BlockTypeUse(idx)), w.End(None)],
         ..,
       ),
     ],
@@ -1012,14 +1006,8 @@ pub fn resolve_nested_block_implicit_type_test() {
     functions: [
       w.Function(
         expr: [
-          w.Block(
-            Some("b"),
-            w.BlockTypeUse(w.TypeUse(idx0, [w.I32, w.I32], [], [None, None])),
-          ),
-          w.Loop(
-            Some("l"),
-            w.BlockTypeUse(w.TypeUse(idx1, [w.F32, w.F32], [], [None, None])),
-          ),
+          w.Block(Some("b"), w.BlockTypeUse(idx0)),
+          w.Loop(Some("l"), w.BlockTypeUse(idx1)),
           w.End(None),
           w.End(None),
         ],

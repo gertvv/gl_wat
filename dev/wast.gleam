@@ -64,7 +64,7 @@ const ref_types = [
 ]
 
 type NormalizedModule =
-  w.Module(Int, w.TypeUse(Int))
+  w.Module(Int, Int)
 
 pub type Expectation {
   Literal(Literal)
