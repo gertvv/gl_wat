@@ -151,9 +151,7 @@ pub fn block_comment_lexer_test() {
 pub fn parse_func_empty_test() {
   let assert Ok(w.Function(
     None,
-    w.IndexImplicit(w.ImplicitFunc([], [])),
-    [],
-    [],
+    w.TypeUse(w.IndexImplicit(w.ImplicitFunc([], [])), [], [], []),
     [],
     [],
   )) = parse_func("(func)")
@@ -164,38 +162,35 @@ pub fn parse_func_invalid_test() {
 }
 
 pub fn parse_func_one_param_test() {
-  let assert Ok(w.Function(params: [w.Param(None, w.I32)], ..)) =
+  let assert Ok(w.Function(type_use: w.TypeUse(params: [w.I32], ..), ..)) =
     parse_func("(func (param i32))")
 }
 
 pub fn parse_func_two_params_test() {
-  let assert Ok(w.Function(
-    params: [w.Param(None, w.I32), w.Param(None, w.I32)],
-    ..,
-  )) = parse_func("(func (param i32) (param i32))")
+  let assert Ok(w.Function(type_use: w.TypeUse(params: [w.I32, w.I32], ..), ..)) =
+    parse_func("(func (param i32) (param i32))")
 
-  let assert Ok(w.Function(
-    params: [w.Param(None, w.F32), w.Param(None, w.F32)],
-    ..,
-  )) = parse_func("(func (param f32 f32))")
+  let assert Ok(w.Function(type_use: w.TypeUse(params: [w.F32, w.F32], ..), ..)) =
+    parse_func("(func (param f32 f32))")
 }
 
 pub fn parse_func_param_with_id_test() {
-  let assert Ok(w.Function(params: [w.Param(Some("n"), w.I64)], ..)) =
-    parse_func("(func (param $n i64))")
+  let assert Ok(w.Function(
+    type_use: w.TypeUse(params: [w.I64], param_ids: [Some("n")], ..),
+    ..,
+  )) = parse_func("(func (param $n i64))")
 
   let assert Error(_) = parse_func("(func (param $n i64 i64))")
 }
 
 pub fn parse_func_one_result_test() {
-  let assert Ok(w.Function(results: [w.F64], ..)) =
+  let assert Ok(w.Function(type_use: w.TypeUse(results: [w.F64], ..), ..)) =
     parse_func("(func (result f64))")
 }
 
 pub fn parse_func_two_results_test() {
   let assert Ok(w.Function(
-    params: [w.Param(None, w.I32)],
-    results: [w.F64, w.I32],
+    type_use: w.TypeUse(params: [w.I32], results: [w.F64, w.I32], ..),
     ..,
   )) = parse_func("(func (param i32) (result f64) (result i32))")
   let assert Error(_) =
@@ -203,9 +198,10 @@ pub fn parse_func_two_results_test() {
 }
 
 pub fn parse_func_mixed_params_test() {
-  let assert Ok(w.Function(params:, ..)) =
-    parse_func("(func (param f32) (param f64 i32))")
-  assert [w.F32, w.F64, w.I32] == list.map(params, fn(param) { param.typ })
+  let assert Ok(w.Function(
+    type_use: w.TypeUse(params: [w.F32, w.F64, w.I32], ..),
+    ..,
+  )) = parse_func("(func (param f32) (param f64 i32))")
 }
 
 pub fn parse_func_mixed_locals_test() {
@@ -217,8 +213,11 @@ pub fn parse_func_mixed_locals_test() {
 pub fn parse_func_with_id_test() {
   let assert Ok(w.Function(id: Some("f"), ..)) = parse_func("(func $f)")
 
-  let assert Ok(w.Function(id: Some("f"), results: [w.I32], ..)) =
-    parse_func("(func $f (result i32))")
+  let assert Ok(w.Function(
+    id: Some("f"),
+    type_use: w.TypeUse(results: [w.I32], ..),
+    ..,
+  )) = parse_func("(func $f (result i32))")
 }
 
 pub fn parse_func_with_local_test() {
@@ -241,10 +240,10 @@ pub fn parse_func_with_two_locals_test() {
 }
 
 pub fn parse_func_with_type_test() {
-  let assert Ok(w.Function(type_: w.IndexInt(3), ..)) =
+  let assert Ok(w.Function(type_use: w.TypeUse(type_: w.IndexInt(3), ..), ..)) =
     parse_func("(func (type 3))")
 
-  let assert Ok(w.Function(type_: w.IndexId("ft"), ..)) =
+  let assert Ok(w.Function(type_use: w.TypeUse(type_: w.IndexId("ft"), ..), ..)) =
     parse_func("(func (type $ft))")
 
   let assert Error(_) = parse_func("(func (type 3 4))")
@@ -322,11 +321,12 @@ pub fn parse_block_multiple_results_test() {
     expr: [
       w.Block(
         Some("b"),
-        w.BlockTypeUse(
+        w.BlockTypeUse(w.TypeUse(
           w.IndexImplicit(w.ImplicitFunc([], [w.I32, w.F32])),
           [],
           [w.I32, w.F32],
-        ),
+          [],
+        )),
       ),
       w.End(None),
     ],
@@ -339,11 +339,12 @@ pub fn parse_block_params_test() {
     expr: [
       w.Block(
         Some("b"),
-        w.BlockTypeUse(
+        w.BlockTypeUse(w.TypeUse(
           w.IndexImplicit(w.ImplicitFunc([w.I32, w.I32], [w.F32])),
           [w.I32, w.I32],
           [w.F32],
-        ),
+          [None, None],
+        )),
       ),
       w.End(None),
     ],
@@ -353,7 +354,10 @@ pub fn parse_block_params_test() {
 
 pub fn parse_block_type_test() {
   let assert Ok(w.Function(
-    expr: [w.Block(None, w.BlockTypeUse(w.IndexInt(0), [], [])), w.End(None)],
+    expr: [
+      w.Block(None, w.BlockTypeUse(w.TypeUse(w.IndexInt(0), [], [], []))),
+      w.End(None),
+    ],
     ..,
   )) = parse_func("(func (block (type 0)))")
 }
@@ -463,7 +467,10 @@ pub fn call_indirect_test() {
   let assert Ok(w.Function(
     expr: [
       w.I32Const(0),
-      w.CallIndirect(w.IndexInt(0), w.IndexId("t"), [w.I32, w.I32], [w.I32]),
+      w.CallIndirect(
+        w.IndexInt(0),
+        w.TypeUse(w.IndexId("t"), [w.I32, w.I32], [w.I32], [None, None]),
+      ),
     ],
     ..,
   )) =
@@ -476,7 +483,10 @@ pub fn flat_call_indirect_test() {
   let assert Ok(w.Function(
     expr: [
       w.I32Const(0),
-      w.CallIndirect(w.IndexInt(0), w.IndexId("t"), [w.I32, w.I32], [w.I32]),
+      w.CallIndirect(
+        w.IndexInt(0),
+        w.TypeUse(w.IndexId("t"), [w.I32, w.I32], [w.I32], [None, None]),
+      ),
       w.I32Const(1),
       w.I32Const(2),
     ],
@@ -555,7 +565,13 @@ pub fn parse_module_func_implicit_type_test() {
       ]),
     ],
     functions: [
-      w.Function(type_: w.IndexImplicit(w.ImplicitFunc([w.I32], [w.I32])), ..),
+      w.Function(
+        type_use: w.TypeUse(
+          type_: w.IndexImplicit(w.ImplicitFunc([w.I32], [w.I32])),
+          ..,
+        ),
+        ..,
+      ),
     ],
     ..,
   )) = parse_module("(func (param $a i32) (result i32))")
@@ -719,17 +735,23 @@ pub fn parse_module_function_inline_import_export_test() {
         module_name: "mod",
         import_name: "func",
         id: None,
-        type_: w.IndexImplicit(w.ImplicitFunc([], [])),
-        params: [],
-        results: [],
+        type_use: w.TypeUse(
+          type_: w.IndexImplicit(w.ImplicitFunc([], [])),
+          params: [],
+          results: [],
+          param_ids: [],
+        ),
       ),
     ],
     functions: [
       w.Function(
         id: None,
-        type_: w.IndexImplicit(w.ImplicitFunc([], [w.I32])),
-        params: [],
-        results: [w.I32],
+        type_use: w.TypeUse(
+          type_: w.IndexImplicit(w.ImplicitFunc([], [w.I32])),
+          params: [],
+          results: [w.I32],
+          param_ids: [],
+        ),
         locals: [],
         expr: [w.I32Const(0)],
       ),
@@ -809,9 +831,12 @@ pub fn parse_module_tags_test() {
     tags: [
       w.Tag(
         Some("t"),
-        w.IndexImplicit(w.ImplicitFunc([w.I32], [])),
-        [w.Param(None, w.I32)],
-        [],
+        w.TypeUse(
+          w.IndexImplicit(w.ImplicitFunc([w.I32], [])),
+          [w.I32],
+          [],
+          [None],
+        ),
       ),
     ],
     ..,
@@ -864,7 +889,7 @@ pub fn parse_module_func_implicit_type_matches_existing_test() {
         ),
       ]),
     ],
-    functions: [w.Function(type_: 0, ..)],
+    functions: [w.Function(type_use: w.TypeUse(type_: 0, ..), ..)],
     ..,
   )) =
     parse_and_resolve_module(
@@ -952,7 +977,10 @@ pub fn resolve_block_implicit_type_test() {
     functions: [
       w.Function(
         expr: [
-          w.Block(Some("b"), w.BlockTypeUse(idx, [w.I32, w.I32], [w.F32])),
+          w.Block(
+            Some("b"),
+            w.BlockTypeUse(w.TypeUse(idx, [w.I32, w.I32], [w.F32], [None, None])),
+          ),
           w.End(None),
         ],
         ..,
@@ -984,8 +1012,14 @@ pub fn resolve_nested_block_implicit_type_test() {
     functions: [
       w.Function(
         expr: [
-          w.Block(Some("b"), w.BlockTypeUse(idx0, [w.I32, w.I32], [])),
-          w.Loop(Some("l"), w.BlockTypeUse(idx1, [w.F32, w.F32], [])),
+          w.Block(
+            Some("b"),
+            w.BlockTypeUse(w.TypeUse(idx0, [w.I32, w.I32], [], [None, None])),
+          ),
+          w.Loop(
+            Some("l"),
+            w.BlockTypeUse(w.TypeUse(idx1, [w.F32, w.F32], [], [None, None])),
+          ),
           w.End(None),
           w.End(None),
         ],
@@ -1017,8 +1051,8 @@ pub fn module_tag_exports_test() {
     tags: [
       _,
       _,
-      w.Tag(params: [w.Param(None, w.I32)], ..),
-      w.Tag(params: [w.Param(None, w.I32), w.Param(None, w.F32)], ..),
+      w.Tag(type_use: w.TypeUse(params: [w.I32], ..), ..),
+      w.Tag(type_use: w.TypeUse(params: [w.I32, w.F32], ..), ..),
     ],
     exports:,
     ..,

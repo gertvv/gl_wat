@@ -479,20 +479,14 @@ pub type Param(i) {
 pub type Function(i) {
   Function(
     id: Option(String),
-    type_: i,
-    params: List(Param(i)),
-    results: List(ValueType(i)),
+    type_use: TypeUse(i),
     locals: List(Param(i)),
     expr: List(Instruction(i)),
   )
 }
 
 pub type BlockType(i) {
-  BlockTypeUse(
-    type_: i,
-    params: List(ValueType(i)),
-    results: List(ValueType(i)),
-  )
+  BlockTypeUse(TypeUse(i))
   BlockResult(ValueType(i))
   BlockEmpty
 }
@@ -585,19 +579,9 @@ pub type Instruction(i) {
   BranchTable(label_indices: List(i), default_label_index: i)
   Return
   Call(function_index: i)
-  CallIndirect(
-    table_index: i,
-    type_: i,
-    params: List(ValueType(i)),
-    results: List(ValueType(i)),
-  )
+  CallIndirect(table_index: i, type_use: TypeUse(i))
   ReturnCall(function_index: i)
-  ReturnCallIndirect(
-    table_index: i,
-    type_: i,
-    params: List(ValueType(i)),
-    results: List(ValueType(i)),
-  )
+  ReturnCallIndirect(table_index: i, type_use: TypeUse(i))
   CallRef(type_index: i)
   ReturnCallRef(type_index: i)
   Throw(tag_index: i)
@@ -865,17 +849,17 @@ pub type Index {
   IndexImplicit(ImplicitFunc(Index))
 }
 
-type TypeUse(i) {
-  TypeUse(type_: i, params: List(Param(i)), results: List(ValueType(i)))
+pub type TypeUse(i) {
+  TypeUse(
+    type_: i,
+    params: List(ValueType(i)),
+    results: List(ValueType(i)),
+    param_ids: List(Option(String)),
+  )
 }
 
 pub type Tag(i) {
-  Tag(
-    id: Option(String),
-    type_: i,
-    params: List(Param(i)),
-    results: List(ValueType(i)),
-  )
+  Tag(id: Option(String), type_use: TypeUse(i))
 }
 
 pub type Global(i) {
@@ -954,9 +938,7 @@ pub type Import(i) {
     module_name: String,
     import_name: String,
     id: Option(String),
-    type_: i,
-    params: List(Param(i)),
-    results: List(ValueType(i)),
+    type_use: TypeUse(i),
   )
   ImportGlobal(
     module_name: String,
@@ -984,9 +966,7 @@ pub type Import(i) {
     module_name: String,
     import_name: String,
     id: Option(String),
-    type_: i,
-    params: List(Param(i)),
-    results: List(ValueType(i)),
+    type_use: TypeUse(i),
   )
 }
 
@@ -1382,34 +1362,20 @@ fn tag_parser(ctx: ParseContext) {
   nibble.one_of([
     {
       use #(module_name, import_name) <- nibble.do(inline_import_parser(ctx))
-      use #(impl, TypeUse(type_:, params:, results:)) <- nibble.do(
-        type_use_parser(True),
-      )
+      use #(impl, type_use) <- nibble.do(type_use_parser(True))
       use _ <- nibble.do(nibble.token(RParen))
       nibble.return(
         ParseReturn(impl, [
-          ImportDecl(ImportTag(
-            module_name:,
-            import_name:,
-            id:,
-            type_:,
-            params:,
-            results:,
-          )),
+          ImportDecl(ImportTag(module_name:, import_name:, id:, type_use:)),
           ..exports
         ]),
       )
     },
     {
-      use #(impl, TypeUse(type_:, params:, results:)) <- nibble.do(
-        type_use_parser(True),
-      )
+      use #(impl, type_use) <- nibble.do(type_use_parser(True))
       use _ <- nibble.do(nibble.token(RParen))
       nibble.return(
-        ParseReturn(impl, [
-          TagDecl(Tag(id:, type_:, params:, results:)),
-          ..exports
-        ]),
+        ParseReturn(impl, [TagDecl(Tag(id:, type_use:)), ..exports]),
       )
     },
   ])
@@ -1451,20 +1417,11 @@ fn import_parser(ctx: ParseContext) {
       {
         use _ <- nibble.do(nibble.token(LKeyword("tag")))
         use id <- nibble.do(id_parser() |> nibble.optional)
-        use #(impl, TypeUse(type_:, params:, results:)) <- nibble.do(
-          type_use_parser(True),
-        )
+        use #(impl, type_use) <- nibble.do(type_use_parser(True))
         use _ <- nibble.do(nibble.token(RParen))
         nibble.return(
           ParseReturn(impl, [
-            ImportDecl(ImportTag(
-              module_name:,
-              import_name:,
-              id:,
-              type_:,
-              params:,
-              results:,
-            )),
+            ImportDecl(ImportTag(module_name:, import_name:, id:, type_use:)),
           ]),
         )
       },
@@ -1520,9 +1477,7 @@ fn import_parser(ctx: ParseContext) {
       {
         use _ <- nibble.do(nibble.token(LKeyword("func")))
         use id <- nibble.do(id_parser() |> nibble.optional)
-        use #(impl, TypeUse(type_:, params:, results:)) <- nibble.do(
-          type_use_parser(True),
-        )
+        use #(impl, type_use) <- nibble.do(type_use_parser(True))
         use _ <- nibble.do(nibble.token(RParen))
         nibble.return(
           ParseReturn(impl, [
@@ -1530,9 +1485,7 @@ fn import_parser(ctx: ParseContext) {
               module_name:,
               import_name:,
               id:,
-              type_:,
-              params:,
-              results:,
+              type_use:,
             )),
           ]),
         )
@@ -2155,29 +2108,18 @@ fn function_parser(ctx: ParseContext) {
     {
       // import case
       use #(module_name, import_name) <- nibble.do(inline_import_parser(ctx))
-      use #(impl, TypeUse(type_, params, results)) <- nibble.do(type_use_parser(
-        True,
-      ))
+      use #(impl, type_use) <- nibble.do(type_use_parser(True))
       use _ <- nibble.do(nibble.token(RParen))
       nibble.return(
         ParseReturn(impl, [
-          ImportDecl(ImportFunction(
-            module_name:,
-            import_name:,
-            id:,
-            type_:,
-            params:,
-            results:,
-          )),
+          ImportDecl(ImportFunction(module_name:, import_name:, id:, type_use:)),
           ..exports
         ]),
       )
     },
     {
       // inline function
-      use #(impl1, TypeUse(type_, params, results)) <- nibble.do(
-        type_use_parser(True),
-      )
+      use #(impl1, type_use) <- nibble.do(type_use_parser(True))
       use locals <- nibble.do(
         nibble.many(local_parser()) |> nibble.map(list.flatten),
       )
@@ -2186,7 +2128,7 @@ fn function_parser(ctx: ParseContext) {
       use _ <- nibble.do(nibble.token(RParen))
       nibble.return(
         ParseReturn(impl, [
-          FunctionDecl(Function(id:, type_:, params:, results:, locals:, expr:)),
+          FunctionDecl(Function(id:, type_use:, locals:, expr:)),
           ..exports
         ]),
       )
@@ -2644,12 +2586,10 @@ fn catch_parser() -> nibble.Parser(Catch(Index), Token, a) {
 fn call_indirect_parser(constr) {
   use table_index <- nibble.do(index_parser() |> nibble.optional)
   let table_index = option.unwrap(table_index, IndexInt(0))
-  use #(impl, TypeUse(type_, params, results)) <- nibble.do(type_use_parser(
-    False,
-  ))
+  use #(impl, type_use) <- nibble.do(type_use_parser(False))
   nibble.return(
     ExprReturn(impl, [
-      constr(table_index, type_, unwrap_params(params), results),
+      constr(table_index, type_use),
     ]),
   )
 }
@@ -2692,12 +2632,9 @@ fn else_parser(ctx: ParseContext) {
 fn block_type_parser() {
   use #(impl, t) <- nibble.do(type_use_parser(False))
   let #(impl, bt) = case t {
-    TypeUse(IndexImplicit(_), [], []) -> #([], BlockEmpty)
-    TypeUse(IndexImplicit(_), [], [result]) -> #([], BlockResult(result))
-    TypeUse(type_:, params:, results:) -> #(
-      impl,
-      BlockTypeUse(type_:, params: unwrap_params(params), results:),
-    )
+    TypeUse(IndexImplicit(_), [], [], _) -> #([], BlockEmpty)
+    TypeUse(IndexImplicit(_), [], [result], _) -> #([], BlockResult(result))
+    _ -> #(impl, BlockTypeUse(t))
   }
   nibble.return(#(impl, bt))
 }
@@ -2717,7 +2654,9 @@ fn type_use_parser(allow_bind_params: Bool) {
       #([impl], IndexImplicit(impl))
     }
   }
-  nibble.return(#(impl, TypeUse(type_, params, results)))
+  let param_ids = list.map(params, fn(param) { param.id })
+  let params = list.map(params, fn(param) { param.typ })
+  nibble.return(#(impl, TypeUse(type_:, params:, results:, param_ids:)))
 }
 
 fn mem_instr_parser(
@@ -3067,12 +3006,9 @@ fn resolve_ids_import(
   ctx: IdContext,
 ) -> Result(Import(Int), String) {
   case value {
-    ImportTag(type_:, params:, results:, ..) -> {
-      use TypeUse(type_:, params:, results:) <- result.map(resolve_ids_type_use(
-        TypeUse(type_:, params:, results:),
-        ctx,
-      ))
-      ImportTag(..value, type_:, params:, results:)
+    ImportTag(type_use:, ..) -> {
+      use type_use <- result.map(resolve_ids_type_use(type_use, ctx))
+      ImportTag(..value, type_use:)
     }
     ImportGlobal(value_type:, ..) -> {
       use value_type <- result.map(resolve_ids_value_type(value_type, ctx))
@@ -3084,12 +3020,9 @@ fn resolve_ids_import(
       use ref_type <- result.map(resolve_ids_ref_type(ref_type, ctx))
       ImportTable(..value, ref_type:)
     }
-    ImportFunction(type_:, params:, results:, ..) -> {
-      use TypeUse(type_:, params:, results:) <- result.map(resolve_ids_type_use(
-        TypeUse(type_:, params:, results:),
-        ctx,
-      ))
-      ImportFunction(..value, type_:, params:, results:)
+    ImportFunction(type_use:, ..) -> {
+      use type_use <- result.map(resolve_ids_type_use(type_use, ctx))
+      ImportFunction(..value, type_use:)
     }
   }
 }
@@ -3098,12 +3031,8 @@ fn resolve_ids_tag(
   tag: Tag(Index),
   ctx: IdContext,
 ) -> Result(Tag(Int), String) {
-  let Tag(type_:, params:, results:, ..) = tag
-  use TypeUse(type_:, params:, results:) <- result.map(resolve_ids_type_use(
-    TypeUse(type_:, params:, results:),
-    ctx,
-  ))
-  Tag(..tag, type_:, params:, results:)
+  use type_use <- result.map(resolve_ids_type_use(tag.type_use, ctx))
+  Tag(..tag, type_use:)
 }
 
 fn resolve_ids_global(
@@ -3128,12 +3057,15 @@ fn resolve_ids_function(
   function: Function(Index),
   ctx: IdContext,
 ) -> Result(Function(Int), String) {
-  let Function(type_:, params:, results:, locals:, expr:, ..) = function
-  use TypeUse(type_:, params:, results:) <- result.try(resolve_ids_type_use(
-    TypeUse(type_:, params:, results:),
-    ctx,
-  ))
+  let Function(type_use:, locals:, expr:, ..) = function
+  use type_use <- result.try(resolve_ids_type_use(type_use, ctx))
   use locals <- result.try(list.try_map(locals, resolve_ids_param(_, ctx)))
+  let params =
+    list.zip(type_use.params, type_use.param_ids)
+    |> list.map(fn(param) {
+      let #(typ, id) = param
+      Param(id:, typ:)
+    })
   let local_indices =
     list.append(params, locals)
     |> list.index_map(fn(param, idx) {
@@ -3145,7 +3077,7 @@ fn resolve_ids_function(
     expr,
     IdContext(..ctx, locals: local_indices),
   ))
-  Function(id: function.id, type_:, params:, results:, locals:, expr:)
+  Function(id: function.id, type_use:, locals:, expr:)
 }
 
 fn validate_type_use(
@@ -3153,25 +3085,30 @@ fn validate_type_use(
   ctx: IdContext,
 ) -> Result(TypeUse(Int), String) {
   let ftypes = ctx.func_types
-  let TypeUse(type_:, params:, results:) = tu
+  let TypeUse(type_:, params:, results:, param_ids:) = tu
   use ftype <- result.try(
     dict.get(ftypes, type_)
     |> result.replace_error(
       "Type at " <> string.inspect(type_) <> " is not a func",
     ),
   )
+  // now we know the actual params, we can ensure param_ids has the correct length
+  let param_ids = case param_ids {
+    [] -> list.map(ftype.params, fn(_) { None })
+    _ -> param_ids
+  }
   case params, results {
-    [], [] -> Ok(TypeUse(type_, wrap_params(ftype.params), ftype.results))
+    [], [] -> Ok(TypeUse(type_, ftype.params, ftype.results, param_ids))
     _, _ -> {
       use params <- result.try(
-        list.strict_zip(params, wrap_params(ftype.params))
+        list.strict_zip(params, ftype.params)
         |> result.replace_error(
           "Type use and func type disagree on param count",
         )
         |> result.map(
           list.map(_, fn(pair) {
             let #(ut, dt) = pair
-            case ut.typ == dt.typ {
+            case ut == dt {
               True -> Ok(ut)
               False -> Error("Mismatched param types")
             }
@@ -3195,7 +3132,7 @@ fn validate_type_use(
         )
         |> result.try(result.all),
       )
-      Ok(TypeUse(type_, params, results))
+      Ok(TypeUse(type_:, params:, results:, param_ids:))
     }
   }
 }
@@ -3277,12 +3214,13 @@ fn resolve_ids_type_use(
   tu: TypeUse(Index),
   ctx: IdContext,
 ) -> Result(TypeUse(Int), String) {
-  use type_ <- result.try(resolve_type(tu.type_, ctx))
-  use params <- result.try(list.try_map(tu.params, resolve_ids_param(_, ctx)))
+  let TypeUse(type_:, params:, results:, param_ids:) = tu
+  use type_ <- result.try(resolve_type(type_, ctx))
+  use params <- result.try(list.try_map(params, resolve_ids_value_type(_, ctx)))
   use results <- result.try(
-    list.try_map(tu.results, resolve_ids_value_type(_, ctx)),
+    list.try_map(results, resolve_ids_value_type(_, ctx)),
   )
-  validate_type_use(TypeUse(type_:, params:, results:), ctx)
+  validate_type_use(TypeUse(type_:, params:, results:, param_ids:), ctx)
 }
 
 fn resolve_ids_param(
@@ -3418,33 +3356,17 @@ fn resolve_ids_instr(
     Return -> Return |> Ok
     Call(function_index:) ->
       result.map(resolve_function(function_index, ctx), Call)
-    CallIndirect(table_index:, type_:, params:, results:) -> {
+    CallIndirect(table_index:, type_use:) -> {
       use table_index <- result.try(resolve_table(table_index, ctx))
-      use TypeUse(type_:, params:, results:) <- result.map(resolve_ids_type_use(
-        TypeUse(type_:, params: wrap_params(params), results:),
-        ctx,
-      ))
-      CallIndirect(
-        table_index:,
-        type_:,
-        params: unwrap_params(params),
-        results:,
-      )
+      use type_use <- result.map(resolve_ids_type_use(type_use, ctx))
+      CallIndirect(table_index:, type_use:)
     }
     ReturnCall(function_index:) ->
       result.map(resolve_function(function_index, ctx), ReturnCall)
-    ReturnCallIndirect(table_index:, type_:, params:, results:) -> {
+    ReturnCallIndirect(table_index:, type_use:) -> {
       use table_index <- result.try(resolve_table(table_index, ctx))
-      use TypeUse(type_:, params:, results:) <- result.map(resolve_ids_type_use(
-        TypeUse(type_:, params: wrap_params(params), results:),
-        ctx,
-      ))
-      ReturnCallIndirect(
-        table_index:,
-        type_:,
-        params: unwrap_params(params),
-        results:,
-      )
+      use type_use <- result.map(resolve_ids_type_use(type_use, ctx))
+      ReturnCallIndirect(table_index:, type_use:)
     }
     CallRef(type_index:) -> result.map(resolve_type(type_index, ctx), CallRef)
     ReturnCallRef(type_index:) ->
@@ -3853,12 +3775,9 @@ fn resolve_ids_block_type(
   ctx: IdContext,
 ) -> Result(BlockType(Int), String) {
   case block_type {
-    BlockTypeUse(type_:, params:, results:) -> {
-      use TypeUse(type_:, params:, results:) <- result.map(resolve_ids_type_use(
-        TypeUse(type_:, params: wrap_params(params), results:),
-        ctx,
-      ))
-      BlockTypeUse(type_:, params: unwrap_params(params), results:)
+    BlockTypeUse(type_use) -> {
+      use type_use <- result.map(resolve_ids_type_use(type_use, ctx))
+      BlockTypeUse(type_use)
     }
     BlockResult(value_type) ->
       result.map(resolve_ids_value_type(value_type, ctx), BlockResult)

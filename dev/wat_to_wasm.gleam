@@ -32,7 +32,8 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
     list.try_fold(mod.imports, mb, fn(mb, import_) {
       let source = w.ImportSource(import_.module_name, import_.import_name)
       case import_ {
-        t.ImportTag(type_:, ..) -> w.import_tag(mb, type_, source)
+        t.ImportTag(type_use: t.TypeUse(type_:, ..), ..) ->
+          w.import_tag(mb, type_, source)
         t.ImportGlobal(mutability:, value_type:, ..) ->
           w.import_global(
             mb,
@@ -56,14 +57,16 @@ pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
             map_ref_type(ref_type),
             source,
           )
-        t.ImportFunction(type_:, ..) ->
+        t.ImportFunction(type_use: t.TypeUse(type_:, ..), ..) ->
           w.import_function(mb, type_, None, source)
       }
     }),
   )
   // add tags
   use mb <- result.try(
-    list.try_fold(mod.tags, mb, fn(mb, tag) { w.add_tag(mb, tag.type_) }),
+    list.try_fold(mod.tags, mb, fn(mb, tag) {
+      w.add_tag(mb, tag.type_use.type_)
+    }),
   )
   // add globals
   use #(mb, global_builders) <- result.try(
@@ -296,11 +299,11 @@ fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
       w.BranchTable(label_indices:, default_label_index:)
     t.Return -> w.Return
     t.Call(function_index:) -> w.Call(function_index:)
-    t.CallIndirect(table_index:, type_: type_index, ..) ->
-      w.CallIndirect(table_index:, type_index:)
+    t.CallIndirect(table_index:, type_use:) ->
+      w.CallIndirect(table_index:, type_index: type_use.type_)
     t.ReturnCall(function_index:) -> w.ReturnCall(function_index:)
-    t.ReturnCallIndirect(table_index:, type_: type_index, ..) ->
-      w.ReturnCallIndirect(table_index:, type_index:)
+    t.ReturnCallIndirect(table_index:, type_use:) ->
+      w.ReturnCallIndirect(table_index:, type_index: type_use.type_)
     t.CallRef(type_index:) -> w.CallRef(type_index:)
     t.ReturnCallRef(type_index:) -> w.ReturnCallRef(type_index:)
     t.Throw(tag_index:) -> w.Throw(tag_index:)
@@ -610,14 +613,18 @@ pub fn convert_float(value: t.FullFloat) -> w.WasmFloat {
 
 fn map_block_type(bt: t.BlockType(Int)) -> w.BlockType {
   case bt {
-    t.BlockTypeUse(type_:, ..) -> w.BlockTypeUse(type_)
+    t.BlockTypeUse(type_use) -> w.BlockTypeUse(type_use.type_)
     t.BlockResult(vt) -> w.BlockValue(map_value_type(vt))
     t.BlockEmpty -> w.BlockEmpty
   }
 }
 
 fn map_function_signature(f: t.Function(Int)) -> w.FunctionSignature {
-  w.FunctionSignature(type_index: f.type_, name: f.id, param_names: None)
+  w.FunctionSignature(
+    type_index: f.type_use.type_,
+    name: f.id,
+    param_names: None,
+  )
 }
 
 fn map_rec_type(rec_type: t.RecType(Int)) -> List(w.SubType) {
