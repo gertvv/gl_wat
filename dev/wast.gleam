@@ -63,6 +63,9 @@ const ref_types = [
   #("noexn", "ref.noexn", RefExn),
 ]
 
+type NormalizedModule =
+  w.Module(Int, w.TypeUse(Int))
+
 pub type Expectation {
   Literal(Literal)
   TypeExpectation(RefType)
@@ -88,7 +91,7 @@ pub type InvalidModule {
 }
 
 pub type ModuleContent {
-  ModuleText(w.Module(Int))
+  ModuleText(NormalizedModule)
   ModuleBinary(BitArray)
 }
 
@@ -106,9 +109,9 @@ pub type TestCase {
   )
   AssertException(line: Int, invoke: Invoke)
   AssertTrap(line: Int, invoke: Invoke, reason: String)
-  AssertTrapOnInit(line: Int, module: w.Module(Int), reason: String)
+  AssertTrapOnInit(line: Int, module: NormalizedModule, reason: String)
   AssertExhaustion(line: Int, invoke: Invoke, reason: String)
-  AssertUnlinkable(line: Int, module: w.Module(Int), reason: String)
+  AssertUnlinkable(line: Int, module: NormalizedModule, reason: String)
   Register(line: Int, name: String, id: Option(String))
   ModuleInstance(line: Int, instance_id: String, module_id: String)
 }
@@ -232,7 +235,7 @@ fn module_parser() -> nibble.Parser(TestCase, w.Token, a) {
 
 type InvokeOrModule {
   IsInvoke(Invoke)
-  IsModule(w.Module(Int))
+  IsModule(NormalizedModule)
 }
 
 fn assert_trap_parser() -> nibble.Parser(TestCase, w.Token, a) {
@@ -254,7 +257,7 @@ fn assert_trap_parser() -> nibble.Parser(TestCase, w.Token, a) {
   |> nibble.return
 }
 
-fn resolved_module_parser() -> nibble.Parser(w.Module(Int), w.Token, a) {
+fn resolved_module_parser() -> nibble.Parser(NormalizedModule, w.Token, a) {
   use mod <- nibble.do(w.module_parser())
   case w.resolve_indices(mod) {
     Ok(mod) -> nibble.return(mod)
@@ -1234,7 +1237,7 @@ fn instance_by_id(
   }
 }
 
-fn try_parse(src: String) -> Result(w.Module(Int), String) {
+fn try_parse(src: String) -> Result(NormalizedModule, String) {
   use tokens <- result.try(
     lexer.run_advanced(src, w.Normal, w.lexer())
     |> result.map_error(string.inspect),
@@ -1323,7 +1326,7 @@ fn print_result(result: TestResult) {
   }
 }
 
-fn try_compile(module: w.Module(Int)) {
+fn try_compile(module: NormalizedModule) {
   wat_to_wasm.compile_module(module)
   |> result.map_error(string.append("Compile module: ", _))
   |> result.try(fn(module) {

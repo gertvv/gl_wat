@@ -476,17 +476,17 @@ pub type Param(i) {
   Param(id: Option(String), typ: ValueType(i))
 }
 
-pub type Function(i) {
+pub type Function(i, u) {
   Function(
     id: Option(String),
     type_use: TypeUse(i),
     locals: List(Param(i)),
-    expr: List(Instruction(i)),
+    expr: List(Instruction(i, u)),
   )
 }
 
-pub type BlockType(i) {
-  BlockTypeUse(TypeUse(i))
+pub type BlockType(i, u) {
+  BlockTypeUse(u)
   BlockResult(ValueType(i))
   BlockEmpty
 }
@@ -560,18 +560,18 @@ pub const f32_canon_n = 0x400_000
 
 pub const f64_canon_n = 0x8_000_000_000_000
 
-pub type Instruction(i) {
+pub type Instruction(i, u) {
   // Control instructions
   Unreachable
   Nop
-  Block(label: Option(String), block_type: BlockType(i))
-  Loop(label: Option(String), block_type: BlockType(i))
-  If(label: Option(String), block_type: BlockType(i))
+  Block(label: Option(String), block_type: BlockType(i, u))
+  Loop(label: Option(String), block_type: BlockType(i, u))
+  If(label: Option(String), block_type: BlockType(i, u))
   Else(label: Option(String))
   End(label: Option(String))
   TryTable(
     label: Option(String),
-    block_type: BlockType(i),
+    block_type: BlockType(i, u),
     catch: List(Catch(i)),
   )
   Branch(label_index: i)
@@ -579,9 +579,9 @@ pub type Instruction(i) {
   BranchTable(label_indices: List(i), default_label_index: i)
   Return
   Call(function_index: i)
-  CallIndirect(table_index: i, type_use: TypeUse(i))
+  CallIndirect(table_index: i, type_use: u)
   ReturnCall(function_index: i)
-  ReturnCallIndirect(table_index: i, type_use: TypeUse(i))
+  ReturnCallIndirect(table_index: i, type_use: u)
   CallRef(type_index: i)
   ReturnCallRef(type_index: i)
   Throw(tag_index: i)
@@ -858,16 +858,16 @@ pub type TypeUse(i) {
   )
 }
 
-pub type Tag(i) {
-  Tag(id: Option(String), type_use: TypeUse(i))
+pub type Tag(i, u) {
+  Tag(id: Option(String), type_use: u)
 }
 
-pub type Global(i) {
+pub type Global(i, u) {
   Global(
     id: Option(String),
     mutability: Mutability,
     value_type: ValueType(i),
-    expr: List(Instruction(i)),
+    expr: List(Instruction(i, u)),
   )
 }
 
@@ -880,13 +880,13 @@ pub type Memory {
   Memory(id: Option(String), address_type: AddressType, limits: Limits)
 }
 
-pub type Table(i) {
+pub type Table(i, u) {
   Table(
     id: Option(String),
     address_type: AddressType,
     limits: Limits,
     ref_type: RefType(i),
-    expr: List(Instruction(i)),
+    expr: List(Instruction(i, u)),
   )
 }
 
@@ -899,33 +899,33 @@ pub type Limits {
   Limits(min: Int, max: Option(Int))
 }
 
-pub type Data(i) {
+pub type Data(i, u) {
   PassiveData(id: Option(String), data: BitArray)
   ActiveData(
     id: Option(String),
     data: BitArray,
     memory_index: i,
-    offset: List(Instruction(i)),
+    offset: List(Instruction(i, u)),
   )
 }
 
-pub type Element(i) {
+pub type Element(i, u) {
   PassiveElement(
     id: Option(String),
     ref_type: RefType(i),
-    elems: List(List(Instruction(i))),
+    elems: List(List(Instruction(i, u))),
   )
   ActiveElement(
     id: Option(String),
     ref_type: RefType(i),
-    elems: List(List(Instruction(i))),
+    elems: List(List(Instruction(i, u))),
     table_index: i,
-    offset: List(Instruction(i)),
+    offset: List(Instruction(i, u)),
   )
   DeclarativeElement(
     id: Option(String),
     ref_type: RefType(i),
-    elems: List(List(Instruction(i))),
+    elems: List(List(Instruction(i, u))),
   )
 }
 
@@ -981,29 +981,29 @@ pub type Export(i) {
 pub type Decl {
   TypeDecl(RecType(Index))
   ImportDecl(Import(Index))
-  TagDecl(Tag(Index))
-  GlobalDecl(Global(Index))
+  TagDecl(Tag(Index, TypeUse(Index)))
+  GlobalDecl(Global(Index, TypeUse(Index)))
   MemoryDecl(Memory)
-  TableDecl(Table(Index))
-  FunctionDecl(Function(Index))
-  DataDecl(Data(Index))
-  ElementDecl(Element(Index))
+  TableDecl(Table(Index, TypeUse(Index)))
+  FunctionDecl(Function(Index, TypeUse(Index)))
+  DataDecl(Data(Index, TypeUse(Index)))
+  ElementDecl(Element(Index, TypeUse(Index)))
   StartDecl(Start(Index))
   ExportDecl(Export(Index))
 }
 
-pub type Module(i) {
+pub type Module(i, u) {
   Module(
     id: Option(String),
     types: List(RecType(i)),
     imports: List(Import(i)),
-    tags: List(Tag(i)),
-    globals: List(Global(i)),
+    tags: List(Tag(i, u)),
+    globals: List(Global(i, u)),
     memories: List(Memory),
-    tables: List(Table(i)),
-    functions: List(Function(i)),
-    datas: List(Data(i)),
-    elements: List(Element(i)),
+    tables: List(Table(i, u)),
+    functions: List(Function(i, u)),
+    datas: List(Data(i, u)),
+    elements: List(Element(i, u)),
     start: Option(Start(i)),
     exports: List(Export(i)),
   )
@@ -1054,15 +1054,18 @@ fn empty_parse_context() -> ParseContext {
 }
 
 pub type ParsedModule {
-  ParsedModule(module: Module(Index), id_context: IdContext)
+  ParsedModule(module: Module(Index, TypeUse(Index)), id_context: IdContext)
 }
 
 type ParseReturn {
   ParseReturn(impl: List(ImplicitFunc(Index)), decl: List(Decl))
 }
 
+type WatInstr =
+  Instruction(Index, TypeUse(Index))
+
 type ExprReturn {
-  ExprReturn(impl: List(ImplicitFunc(Index)), instr: List(Instruction(Index)))
+  ExprReturn(impl: List(ImplicitFunc(Index)), instr: List(WatInstr))
 }
 
 fn ret_one(decl: Decl) {
@@ -1654,7 +1657,7 @@ fn table_parser(ctx: ParseContext) {
   ])
 }
 
-fn zero_address(address_type: AddressType) -> Instruction(i) {
+fn zero_address(address_type: AddressType) -> Instruction(i, u) {
   case address_type {
     Address32 -> I32Const(0)
     Address64 -> I64Const(bigi.zero())
@@ -1676,7 +1679,7 @@ fn elem_list_parser(
   implicit_ref_type: Option(RefType(Index)),
   ctx: ParseContext,
 ) -> nibble.Parser(
-  #(RefType(Index), List(ImplicitFunc(Index)), List(List(Instruction(Index)))),
+  #(RefType(Index), List(ImplicitFunc(Index)), List(List(WatInstr))),
   Token,
   b,
 ) {
@@ -2660,8 +2663,8 @@ fn type_use_parser(allow_bind_params: Bool) {
 }
 
 fn mem_instr_parser(
-  constr: fn(Index, Int, Int) -> Instruction(Index),
-) -> nibble.Parser(List(Instruction(Index)), Token, a) {
+  constr: fn(Index, Int, Int) -> WatInstr,
+) -> nibble.Parser(List(WatInstr), Token, a) {
   use idx <- nibble.do(nibble.optional(index_parser()))
   let idx = option.unwrap(idx, IndexInt(0))
   use offset <- nibble.do(
@@ -2917,7 +2920,11 @@ fn keyword_value_parser(
 }
 
 /// Replace all occurrences of `IndexId` and `IndexImplicit` by `IndexInt`.
-pub fn resolve_indices(mod: ParsedModule) -> Result(Module(Int), String) {
+/// 
+/// TODO: also replace (most) TypeUse by Int
+pub fn resolve_indices(
+  mod: ParsedModule,
+) -> Result(Module(Int, TypeUse(Int)), String) {
   let ParsedModule(mod, ctx) = mod
   use types <- result.try(
     list.try_map(mod.types, fn(rec) {
@@ -3028,35 +3035,35 @@ fn resolve_ids_import(
 }
 
 fn resolve_ids_tag(
-  tag: Tag(Index),
+  tag: Tag(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Tag(Int), String) {
+) -> Result(Tag(Int, TypeUse(Int)), String) {
   use type_use <- result.map(resolve_ids_type_use(tag.type_use, ctx))
   Tag(..tag, type_use:)
 }
 
 fn resolve_ids_global(
-  global: Global(Index),
+  global: Global(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Global(Int), String) {
+) -> Result(Global(Int, TypeUse(Int)), String) {
   use value_type <- result.try(resolve_ids_value_type(global.value_type, ctx))
   use expr <- result.map(list.try_map(global.expr, resolve_ids_instr(_, ctx)))
   Global(..global, value_type:, expr:)
 }
 
 fn resolve_ids_table(
-  table: Table(Index),
+  table: Table(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Table(Int), String) {
+) -> Result(Table(Int, TypeUse(Int)), String) {
   use ref_type <- result.try(resolve_ids_ref_type(table.ref_type, ctx))
   use expr <- result.map(list.try_map(table.expr, resolve_ids_instr(_, ctx)))
   Table(..table, ref_type:, expr:)
 }
 
 fn resolve_ids_function(
-  function: Function(Index),
+  function: Function(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Function(Int), String) {
+) -> Result(Function(Int, TypeUse(Int)), String) {
   let Function(type_use:, locals:, expr:, ..) = function
   use type_use <- result.try(resolve_ids_type_use(type_use, ctx))
   use locals <- result.try(list.try_map(locals, resolve_ids_param(_, ctx)))
@@ -3138,9 +3145,9 @@ fn validate_type_use(
 }
 
 fn resolve_ids_data(
-  data: Data(Index),
+  data: Data(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Data(Int), String) {
+) -> Result(Data(Int, TypeUse(Int)), String) {
   case data {
     PassiveData(id:, data:) -> Ok(PassiveData(id:, data:))
     ActiveData(memory_index:, offset:, ..) -> {
@@ -3152,9 +3159,9 @@ fn resolve_ids_data(
 }
 
 fn resolve_ids_element(
-  element: Element(Index),
+  element: Element(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(Element(Int), String) {
+) -> Result(Element(Int, TypeUse(Int)), String) {
   use ref_type <- result.try(resolve_ids_ref_type(element.ref_type, ctx))
   use elems <- result.try(list.try_map(element.elems, resolve_ids_expr(_, ctx)))
   case element {
@@ -3299,7 +3306,7 @@ fn resolve_ids_field_type(
   }
 }
 
-fn resolve_ids_expr(expr: List(Instruction(Index)), ctx: IdContext) {
+fn resolve_ids_expr(expr: List(WatInstr), ctx: IdContext) {
   list.try_fold(expr, #(ctx, []), fn(acc, instr) {
     let #(ctx, instrs) = acc
     use instr <- result.map(resolve_ids_instr(instr, ctx))
@@ -3319,9 +3326,9 @@ fn resolve_ids_expr(expr: List(Instruction(Index)), ctx: IdContext) {
 }
 
 fn resolve_ids_instr(
-  instr: Instruction(Index),
+  instr: WatInstr,
   ctx: IdContext,
-) -> Result(Instruction(Int), String) {
+) -> Result(Instruction(Int, TypeUse(Int)), String) {
   case instr {
     Unreachable -> Unreachable |> Ok
     Nop -> Nop |> Ok
@@ -3744,8 +3751,8 @@ fn resolve_ids_field_access(
   type_index: Index,
   field_index: Index,
   ctx: IdContext,
-  constr: fn(Int, Int) -> Instruction(Int),
-) -> Result(Instruction(Int), String) {
+  constr: fn(Int, Int) -> Instruction(Int, TypeUse(Int)),
+) -> Result(Instruction(Int, TypeUse(Int)), String) {
   use type_index <- result.try(resolve_type(type_index, ctx))
   use field_index <- result.map(resolve_field(
     IndexInt(type_index),
@@ -3771,9 +3778,9 @@ fn check_block_label(
 }
 
 fn resolve_ids_block_type(
-  block_type: BlockType(Index),
+  block_type: BlockType(Index, TypeUse(Index)),
   ctx: IdContext,
-) -> Result(BlockType(Int), String) {
+) -> Result(BlockType(Int, TypeUse(Int)), String) {
   case block_type {
     BlockTypeUse(type_use) -> {
       use type_use <- result.map(resolve_ids_type_use(type_use, ctx))

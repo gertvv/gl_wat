@@ -18,7 +18,9 @@ pub fn memory_output_stream() {
   )
 }
 
-pub fn compile_module(mod: t.Module(Int)) -> Result(w.ModuleBuilder, String) {
+pub fn compile_module(
+  mod: t.Module(Int, t.TypeUse(Int)),
+) -> Result(w.ModuleBuilder, String) {
   let mb = w.create_module_builder(mod.id)
   // register types
   use mb <- result.try(
@@ -146,7 +148,7 @@ fn map_address_type(address_type: t.AddressType) -> w.AddressType {
 
 fn add_data(
   mb: w.ModuleBuilder,
-  data: t.Data(Int),
+  data: t.Data(Int, t.TypeUse(Int)),
 ) -> Result(w.ModuleBuilder, String) {
   case data {
     t.PassiveData(id: _, data:) -> w.add_passive_data(mb, data)
@@ -163,7 +165,7 @@ fn add_data(
 
 fn add_table(
   mb: w.ModuleBuilder,
-  table: t.Table(Int),
+  table: t.Table(Int, t.TypeUse(Int)),
 ) -> Result(w.ModuleBuilder, String) {
   case table.ref_type, table.expr {
     t.Nullable(ht), [] ->
@@ -192,7 +194,7 @@ fn add_table(
 
 fn add_element(
   mb: w.ModuleBuilder,
-  elem: t.Element(Int),
+  elem: t.Element(Int, t.TypeUse(Int)),
 ) -> Result(w.ModuleBuilder, String) {
   let ref_type = map_ref_type(elem.ref_type)
 
@@ -261,7 +263,7 @@ fn map_export(export: t.Export(Int)) -> w.Export {
 
 fn compile_function(
   mb: w.ModuleBuilder,
-  func: #(t.Function(Int), w.CodeBuilder),
+  func: #(t.Function(Int, t.TypeUse(Int)), w.CodeBuilder),
 ) -> Result(w.ModuleBuilder, String) {
   let #(func, fb) = func
   use fb <- result.try(w.update_code_builder(fb, mb))
@@ -279,7 +281,7 @@ fn compile_function(
   w.finalize_function(mb, fb)
 }
 
-fn map_instruction(instr: t.Instruction(Int)) -> w.Instruction {
+fn map_instruction(instr: t.Instruction(Int, t.TypeUse(Int))) -> w.Instruction {
   case instr {
     t.Unreachable -> w.Unreachable
     t.Nop -> w.Nop
@@ -611,7 +613,7 @@ pub fn convert_float(value: t.FullFloat) -> w.WasmFloat {
   }
 }
 
-fn map_block_type(bt: t.BlockType(Int)) -> w.BlockType {
+fn map_block_type(bt: t.BlockType(Int, t.TypeUse(Int))) -> w.BlockType {
   case bt {
     t.BlockTypeUse(type_use) -> w.BlockTypeUse(type_use.type_)
     t.BlockResult(vt) -> w.BlockValue(map_value_type(vt))
@@ -619,7 +621,9 @@ fn map_block_type(bt: t.BlockType(Int)) -> w.BlockType {
   }
 }
 
-fn map_function_signature(f: t.Function(Int)) -> w.FunctionSignature {
+fn map_function_signature(
+  f: t.Function(Int, t.TypeUse(Int)),
+) -> w.FunctionSignature {
   w.FunctionSignature(
     type_index: f.type_use.type_,
     name: f.id,
