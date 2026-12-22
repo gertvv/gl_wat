@@ -341,7 +341,7 @@ pub fn parse_block_params_test() {
         Some("b"),
         w.BlockTypeUse(
           w.IndexImplicit(w.ImplicitFunc([w.I32, w.I32], [w.F32])),
-          [w.Param(None, w.I32), w.Param(None, w.I32)],
+          [w.I32, w.I32],
           [w.F32],
         ),
       ),
@@ -952,14 +952,7 @@ pub fn resolve_block_implicit_type_test() {
     functions: [
       w.Function(
         expr: [
-          w.Block(
-            Some("b"),
-            w.BlockTypeUse(
-              idx,
-              [w.Param(None, w.I32), w.Param(None, w.I32)],
-              [w.F32],
-            ),
-          ),
+          w.Block(Some("b"), w.BlockTypeUse(idx, [w.I32, w.I32], [w.F32])),
           w.End(None),
         ],
         ..,
@@ -991,22 +984,8 @@ pub fn resolve_nested_block_implicit_type_test() {
     functions: [
       w.Function(
         expr: [
-          w.Block(
-            Some("b"),
-            w.BlockTypeUse(
-              idx0,
-              [w.Param(None, w.I32), w.Param(None, w.I32)],
-              [],
-            ),
-          ),
-          w.Loop(
-            Some("l"),
-            w.BlockTypeUse(
-              idx1,
-              [w.Param(None, w.F32), w.Param(None, w.F32)],
-              [],
-            ),
-          ),
+          w.Block(Some("b"), w.BlockTypeUse(idx0, [w.I32, w.I32], [])),
+          w.Loop(Some("l"), w.BlockTypeUse(idx1, [w.F32, w.F32], [])),
           w.End(None),
           w.End(None),
         ],

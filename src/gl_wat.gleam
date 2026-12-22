@@ -488,7 +488,11 @@ pub type Function(i) {
 }
 
 pub type BlockType(i) {
-  BlockTypeUse(type_: i, params: List(Param(i)), results: List(ValueType(i)))
+  BlockTypeUse(
+    type_: i,
+    params: List(ValueType(i)),
+    results: List(ValueType(i)),
+  )
   BlockResult(ValueType(i))
   BlockEmpty
 }
@@ -2692,7 +2696,7 @@ fn block_type_parser() {
     TypeUse(IndexImplicit(_), [], [result]) -> #([], BlockResult(result))
     TypeUse(type_:, params:, results:) -> #(
       impl,
-      BlockTypeUse(type_:, params:, results:),
+      BlockTypeUse(type_:, params: unwrap_params(params), results:),
     )
   }
   nibble.return(#(impl, bt))
@@ -3851,10 +3855,10 @@ fn resolve_ids_block_type(
   case block_type {
     BlockTypeUse(type_:, params:, results:) -> {
       use TypeUse(type_:, params:, results:) <- result.map(resolve_ids_type_use(
-        TypeUse(type_:, params:, results:),
+        TypeUse(type_:, params: wrap_params(params), results:),
         ctx,
       ))
-      BlockTypeUse(type_:, params:, results:)
+      BlockTypeUse(type_:, params: unwrap_params(params), results:)
     }
     BlockResult(value_type) ->
       result.map(resolve_ids_value_type(value_type, ctx), BlockResult)
